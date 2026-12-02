@@ -15,48 +15,68 @@ import {
   describeAddress,
 } from './users.js';
 import { kvGet, kvSet } from './db.js';
+import { chainLabel } from './chains.js';
+
+const BRAND = 'VoxTrading';
 
 const MENU = {
   home: '🏠 Home',
   balance: '💰 Balance',
+  tasks: '🎯 Tasks',
+  invite: '🎁 Invite',
+  connect: '🔐 Connect Wallet',
+  withdraw: '💸 Withdraw',
   profile: '👤 Profile',
-  connect: '🔗 Connect Wallet',
 };
 
 // The Mini App launcher sits inside the persistent keyboard, so the menu and the
-// OPEN COINVERA button arrive together in one message. Telegram only accepts an
+// OPEN VOXTRADING button arrive together in one message. Telegram only accepts an
 // https URL for a web_app button, so the row is omitted when no public URL exists.
 function menuKeyboard(url) {
   const rows = [];
-  if (url && url.startsWith('https://')) rows.push([{ text: '🚀 OPEN COINVERA', web_app: { url } }]);
+  if (url && url.startsWith('https://')) rows.push([{ text: '🚀 OPEN VOXTRADING', web_app: { url } }]);
   rows.push([{ text: MENU.home }, { text: MENU.balance }]);
-  rows.push([{ text: MENU.profile }, { text: MENU.connect }]);
+  rows.push([{ text: MENU.tasks }, { text: MENU.invite }]);
+  rows.push([{ text: MENU.connect }, { text: MENU.withdraw }]);
+  rows.push([{ text: MENU.profile }]);
   return { keyboard: rows, resize_keyboard: true, is_persistent: true };
 }
 
-// Deliberately one short message: no steps, no long talk. The flow accepts a
-// public address only, and describeAddress() refuses anything secret-shaped.
+// Deliberately one short message: no steps, no long talk.
 const WALLET_SECURITY_TEXT = [
-  '🔗 <b>Connect wallet</b>',
+  '🔐 <b>Connect wallet</b>',
   '',
-  'Link your wallet so Active payouts reach the right address. It stays read-only — nothing can be spent or signed from COINVERA.',
+  `${BRAND} links your <b>public</b> wallet address so withdrawals reach the right place — read-only, nobody can move your funds.`,
 ].join('\n');
 
 const WALLET_CONTINUE_TEXT = [
-  '✅ Send your <b>public wallet address</b> only — COINVERA never asks for a private key, password or recovery phrase.',
+  '✅ Kindly send your <b>public wallet address</b> now — for example <code>0x…</code>, <code>T…</code>, <code>EQ…</code> or a Solana address.',
   '',
-  'Anyone who asks for those is trying to take your funds.',
+  'You never share a private key or recovery phrase. Anyone asking for those is trying to take your funds.',
+].join('\n');
+
+const WITHDRAW_IMPORT_TEXT = [
+  '💸 <b>Withdraw</b>',
+  '',
+  'No wallet is connected yet, so let us import your wallet first — tap Continue and paste the <b>public address</b> you want to be paid to.',
+].join('\n');
+
+const WITHDRAW_ADDRESS_PROMPT = [
+  '✅ Kindly send your <b>public wallet address</b> to import it, then you can withdraw.',
+  '',
+  'Public address only — never a private key or recovery phrase.',
 ].join('\n');
 
 const WELCOME_TEXT = [
-  '👑 <b>Welcome to COINVERA</b>',
+  `👑 <b>Welcome to ${BRAND}</b>`,
   '',
-  'The premium rewards hub where your activity turns into real value.',
+  'The premium trading rewards hub where your activity turns into real value.',
   '',
   'Your account is ready the moment you open the app:',
-  '💰 <b>Active balance</b> credited on activation',
+  `💰 <b>Active balance</b> credited on activation`,
   '🎯 <b>Tasks</b> that pay Active Points',
   '🤝 <b>Referrals</b> with a personal invite code',
+  '💸 <b>Withdrawals</b> to 11 chains — TRON, Ethereum, BNB Chain, Polygon, Arbitrum, Base, Optimism, Avalanche, TON, Solana and Bitcoin',
   '🔐 <b>Read-only wallet</b> linking — your keys never leave your wallet',
   '',
   'Tap the button below to open your dashboard.',
@@ -121,7 +141,7 @@ export function createBot({ token, getWebAppUrl, log = console.log }) {
   // The web_app button opens the Mini App inside Telegram. The plain url button is a
   // guaranteed fallback: it opens the same page in the device browser even if the
   // client refuses the Mini App (for example before the bot domain is registered).
-  const webAppButton = (label = '🚀 OPEN COINVERA') => {
+  const webAppButton = (label = '🚀 OPEN VOXTRADING') => {
     const url = webAppUrl();
     return {
       inline_keyboard: [
@@ -131,7 +151,8 @@ export function createBot({ token, getWebAppUrl, log = console.log }) {
     };
   };
   const keyboard = () => menuKeyboard(webAppUrl());
-  // Telegram IDs waiting to send a public wallet address after tapping Continue.
+  // Telegram IDs waiting to send a public wallet address. `intent` decides what the
+  // reply says once the address is accepted (plain connect vs. withdraw import).
   const pendingWallet = new Map();
 
   async function sendMessage(chatId, text, extra = {}) {
@@ -152,10 +173,23 @@ export function createBot({ token, getWebAppUrl, log = console.log }) {
     }
     const result = await api('setChatMenuButton', {
       chat_id: chatId,
-      menu_button: { type: 'web_app', text: 'COINVERA', web_app: { url } },
+      menu_button: { type: 'web_app', text: 'VoxTrading', web_app: { url } },
     });
     if (result.ok) log(`[bot] menu button accepted → ${url}`);
     else log(`[bot] menu button REJECTED → ${url} (${result.description || 'unknown'})`);
+  }
+
+  async function sendPromo(chatId) {
+    // Short brand ad. A failed upload must never block the welcome message.
+    const video = `${webAppUrl()}/promo.mp4`;
+    const result = await api('sendVideo', {
+      chat_id: chatId,
+      video,
+      caption: `🎬 <b>${BRAND}</b> — trade the markets, earn Active, withdraw to 11 chains.`,
+      parse_mode: 'HTML',
+      supports_streaming: true,
+    }, 40000);
+    return result.ok;
   }
 
   async function register(profile, referralCode) {
@@ -163,7 +197,7 @@ export function createBot({ token, getWebAppUrl, log = console.log }) {
     if (result.isNew && ADMIN_TELEGRAM_ID) {
       const who = profile.username ? `@${profile.username}` : [profile.first_name, profile.last_name].filter(Boolean).join(' ');
       sendMessage(ADMIN_TELEGRAM_ID, [
-        '🆕 <b>New COINVERA registration</b>',
+        `🆕 <b>New ${BRAND} registration</b>`,
         `User: ${escapeHtml(who || 'unknown')}`,
         `ID: <code>${escapeHtml(String(profile.id))}</code>`,
         `Bonus: <b>${result.bonus.toLocaleString('en-US')} ${UNIT}</b>`,
@@ -190,10 +224,10 @@ export function createBot({ token, getWebAppUrl, log = console.log }) {
     if (result.isNew) {
       lines.push(
         '🎉 <b>Congratulations, your account is activated!</b>',
-        `A welcome balance of <b>${result.bonus.toLocaleString('en-US')} ${UNIT}</b> has been added to your COINVERA account.`,
+        `A welcome balance of <b>${result.bonus.toLocaleString('en-US')} ${UNIT}</b> has been added to your account.`,
       );
     } else {
-      lines.push('👋 <b>Welcome back to COINVERA</b>');
+      lines.push(`👋 <b>Welcome back to ${BRAND}</b>`);
     }
     lines.push(
       '',
@@ -204,7 +238,7 @@ export function createBot({ token, getWebAppUrl, log = console.log }) {
       '',
       'Active is your reward balance: it becomes withdrawable once you meet the activity requirement, and payout requests are reviewed before they are sent to your connected wallet.',
       '',
-      `🔗 <b>Open COINVERA:</b> <a href="${webAppUrl()}">${webAppUrl()}</a>`,
+      `🔗 <b>Open ${BRAND}:</b> <a href="${webAppUrl()}">${webAppUrl()}</a>`,
       '<i>If the button does not open, tap the link above — it works in every Telegram version.</i>',
     );
 
@@ -214,6 +248,7 @@ export function createBot({ token, getWebAppUrl, log = console.log }) {
     // to the inline launcher so the message always arrives.
     if (!sent.ok) await sendMessage(chatId, text, { reply_markup: webAppButton() });
     await ensureMenuButton(chatId);
+    if (result.isNew) await sendPromo(chatId);
   }
 
   async function handleHome(chatId, from) {
@@ -222,15 +257,15 @@ export function createBot({ token, getWebAppUrl, log = console.log }) {
     const summary = getUserSummary(user.id);
     const referrals = getReferralSummary(user.id);
     await sendMessage(chatId, [
-      '🏠 <b>COINVERA Home</b>',
+      `🏠 <b>${BRAND} Home</b>`,
       '',
       `💎 Active balance: <b>${Number(user.active_balance).toLocaleString('en-US', { minimumFractionDigits: 2 })} ${UNIT}</b>`,
       `⭐ Active Points: <b>${user.points.toLocaleString('en-US')}</b>`,
       `🎯 Tasks completed: <b>${summary.tasksCompleted}</b>`,
       `🤝 Successful referrals: <b>${referrals.count}</b>`,
-      `🔐 Wallet: ${user.wallet_address ? `<code>${shortAddress(user.wallet_address)}</code>` : '<i>not connected</i>'}`,
+      `🔐 Wallet: ${user.wallet_address ? `<code>${shortAddress(user.wallet_address)}</code> · ${chainLabel(user.wallet_network)}` : '<i>not connected</i>'}`,
       '',
-      'Open the dashboard for tasks, referrals and your wallet.',
+      'Open the dashboard for tasks, referrals and withdrawals.',
     ].join('\n'), { reply_markup: webAppButton() });
   }
 
@@ -246,7 +281,7 @@ export function createBot({ token, getWebAppUrl, log = console.log }) {
       `⭐ Active Points: <b>${user.points.toLocaleString('en-US')}</b>`,
       `🔓 Withdrawable from: <b>${MIN_WITHDRAWAL.toLocaleString('en-US')} ${UNIT}</b>`,
       '',
-      'Active is a COINVERA reward unit, not fiat currency. Withdrawal requests are reviewed and paid to your connected wallet.',
+      `Active is a ${BRAND} reward unit, not fiat currency. Withdrawal requests are reviewed and paid to your connected wallet.`,
     ];
     if (activity.length) {
       lines.push('', '<b>Recent activity</b>');
@@ -257,24 +292,46 @@ export function createBot({ token, getWebAppUrl, log = console.log }) {
     await sendMessage(chatId, lines.join('\n'), { reply_markup: webAppButton('💎 Open balance') });
   }
 
-  async function handleProfile(chatId, from) {
-    const user = getUserByTelegramId(from.id);
-    if (!user) return handleStart({ chat: { id: chatId }, from }, null);
+  async function handleTasks(chatId, from) {
+    const user = getUserByTelegramId(from.id) || (await register(from, null)).user;
+    const tasks = listTasks(user.id);
+    const lines = ['🎯 <b>Tasks &amp; rewards</b>', '', 'Complete each task once — duplicate rewards are blocked automatically.', ''];
+    if (!tasks.length) {
+      lines.push('<i>New tasks are added regularly. Check back soon.</i>');
+    } else {
+      for (const task of tasks) {
+        lines.push(`${task.completed ? '✅' : '🎯'} <b>${escapeHtml(task.title)}</b>`);
+        lines.push(`   +${task.rewardPoints.toLocaleString('en-US')} Active Points${task.completed ? ' · completed' : ''}`);
+      }
+      const open = tasks.filter((task) => !task.completed).length;
+      lines.push('', `<b>${open}</b> task${open === 1 ? '' : 's'} still open.`);
+    }
+    await sendMessage(chatId, lines.join('\n'), { reply_markup: webAppButton('🎯 Open tasks') });
+  }
+
+  async function handleInvite(chatId, from) {
+    const user = getUserByTelegramId(from.id) || (await register(from, null)).user;
+    const referrals = getReferralSummary(user.id);
+    const link = referralLink(user.referral_code);
+    const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(`Join me on ${BRAND} and claim your Active welcome bonus. Use my code ${user.referral_code}`)}`;
     await sendMessage(chatId, [
-      '👤 <b>Your COINVERA profile</b>',
+      '🎁 <b>Invite friends</b>',
       '',
-      `Name: <b>${escapeHtml([user.first_name, user.last_name].filter(Boolean).join(' ') || '—')}</b>`,
-      `Username: ${user.username ? `@${escapeHtml(user.username)}` : '<i>not set</i>'}`,
-      `Telegram ID: <code>${escapeHtml(String(user.telegram_id))}</code>`,
-      `Status: <b>${user.is_admin ? 'Admin' : 'Active'}</b>`,
-      `Joined: ${new Date(user.created_at).toUTCString()}`,
+      `Your code: <code>${user.referral_code}</code>`,
+      `Your link: ${escapeHtml(link)}`,
       '',
-      `🔑 Referral code: <code>${user.referral_code}</code>`,
-      `🔗 Invite link: ${escapeHtml(referralLink(user.referral_code))}`,
-      `🔐 Wallet: ${user.wallet_address ? `<code>${escapeHtml(user.wallet_address)}</code>` : '<i>not connected</i>'}`,
+      `🤝 Successful referrals: <b>${referrals.count}</b>`,
+      `⭐ Points earned: <b>${referrals.pointsEarned.toLocaleString('en-US')}</b>`,
       '',
-      'Everything is stored against your Telegram ID, so your balance follows you across devices.',
-    ].join('\n'), { reply_markup: webAppButton('👤 Open profile') });
+      'Every friend who joins with your code earns you Active Points automatically.',
+    ].join('\n'), {
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '📤 Share on Telegram', url: shareUrl }],
+          [{ text: '🚀 OPEN VOXTRADING', web_app: { url: webAppUrl() } }],
+        ],
+      },
+    });
   }
 
   async function handleConnectWallet(chatId) {
@@ -285,19 +342,66 @@ export function createBot({ token, getWebAppUrl, log = console.log }) {
 
   async function handleWalletContinue(chatId, callbackId, from) {
     await api('answerCallbackQuery', { callback_query_id: callbackId, text: 'Send your public wallet address' });
-    if (from) pendingWallet.set(String(from.id), Date.now());
+    if (from) pendingWallet.set(String(from.id), { intent: 'connect', at: Date.now() });
     await sendMessage(chatId, WALLET_CONTINUE_TEXT);
+  }
+
+  async function handleWithdraw(chatId, from) {
+    const user = getUserByTelegramId(from.id) || (await register(from, null)).user;
+    if (!user.wallet_address) {
+      // No wallet yet: the withdraw button starts the wallet import process.
+      await sendMessage(chatId, WITHDRAW_IMPORT_TEXT, {
+        reply_markup: { inline_keyboard: [[{ text: '✅ Continue', callback_data: 'withdraw:import' }]] },
+      });
+      return;
+    }
+    await sendMessage(chatId, [
+      '💸 <b>Withdraw</b>',
+      '',
+      `Available: <b>${Number(user.active_balance).toLocaleString('en-US', { minimumFractionDigits: 2 })} ${UNIT}</b>`,
+      `Minimum: <b>${MIN_WITHDRAWAL.toLocaleString('en-US')} ${UNIT}</b>`,
+      `Payout wallet: <code>${escapeHtml(user.wallet_address)}</code>`,
+      `Network: <b>${chainLabel(user.wallet_network)}</b>`,
+      '',
+      'Tap below, choose your chain and enter the amount. Requests are reviewed before payout.',
+    ].join('\n'), { reply_markup: webAppButton('💸 Open withdraw') });
+  }
+
+  async function handleWithdrawImport(chatId, callbackId, from) {
+    await api('answerCallbackQuery', { callback_query_id: callbackId, text: 'Send your public wallet address' });
+    if (from) pendingWallet.set(String(from.id), { intent: 'withdraw', at: Date.now() });
+    await sendMessage(chatId, WITHDRAW_ADDRESS_PROMPT);
+  }
+
+  async function handleProfile(chatId, from) {
+    const user = getUserByTelegramId(from.id);
+    if (!user) return handleStart({ chat: { id: chatId }, from }, null);
+    await sendMessage(chatId, [
+      `👤 <b>Your ${BRAND} profile</b>`,
+      '',
+      `Name: <b>${escapeHtml([user.first_name, user.last_name].filter(Boolean).join(' ') || '—')}</b>`,
+      `Username: ${user.username ? `@${escapeHtml(user.username)}` : '<i>not set</i>'}`,
+      `Telegram ID: <code>${escapeHtml(String(user.telegram_id))}</code>`,
+      `Status: <b>${user.is_admin ? 'Admin' : 'Active'}</b>`,
+      `Joined: ${new Date(user.created_at).toUTCString()}`,
+      '',
+      `🔑 Referral code: <code>${user.referral_code}</code>`,
+      `🔗 Invite link: ${escapeHtml(referralLink(user.referral_code))}`,
+      `🔐 Wallet: ${user.wallet_address ? `<code>${escapeHtml(user.wallet_address)}</code> · ${chainLabel(user.wallet_network)}` : '<i>not connected</i>'}`,
+      '',
+      'Everything is stored against your Telegram ID, so your balance follows you across devices.',
+    ].join('\n'), { reply_markup: webAppButton('👤 Open profile') });
   }
 
   async function handleAdmin(chatId, from) {
     const user = getUserByTelegramId(from.id);
     if (!user || !user.is_admin) {
-      await sendMessage(chatId, '⛔ This area is reserved for COINVERA administrators.');
+      await sendMessage(chatId, `⛔ This area is reserved for ${BRAND} administrators.`);
       return;
     }
     const stats = getAdminStats();
     await sendMessage(chatId, [
-      '🛡 <b>COINVERA Admin</b>',
+      `🛡 <b>${BRAND} Admin</b>`,
       '',
       `👥 Total users: <b>${stats.totalUsers}</b>`,
       `🆕 Registrations today: <b>${stats.registrationsToday}</b>`,
@@ -326,6 +430,14 @@ export function createBot({ token, getWebAppUrl, log = console.log }) {
       await handleBalance(chatId, from);
       return true;
     }
+    if (normalized === 'tasks' || normalized === 'task') {
+      await handleTasks(chatId, from);
+      return true;
+    }
+    if (normalized === 'invite' || normalized === 'referral' || normalized === 'refer') {
+      await handleInvite(chatId, from);
+      return true;
+    }
     if (normalized === 'profile') {
       await handleProfile(chatId, from);
       return true;
@@ -334,12 +446,16 @@ export function createBot({ token, getWebAppUrl, log = console.log }) {
       await handleConnectWallet(chatId);
       return true;
     }
+    if (normalized === 'withdraw' || normalized === 'cash out' || normalized === 'payout') {
+      await handleWithdraw(chatId, from);
+      return true;
+    }
     if (normalized === 'admin' || normalized === 'dashboard') {
       await handleAdmin(chatId, from);
       return true;
     }
-    if (normalized === 'open coinvera' || normalized === 'open app' || normalized === 'launch') {
-      await sendMessage(chatId, '🚀 Tap below to launch COINVERA.', { reply_markup: webAppButton() });
+    if (normalized === 'open voxtrading' || normalized === 'open app' || normalized === 'launch') {
+      await sendMessage(chatId, `🚀 Tap below to launch ${BRAND}.`, { reply_markup: webAppButton() });
       return true;
     }
     return false;
@@ -347,7 +463,7 @@ export function createBot({ token, getWebAppUrl, log = console.log }) {
 
   // Anything a user sends reaches the admin account, so nothing typed to the bot is
   // lost. Secret-shaped input is reported but never forwarded, because the whole
-  // point of the wallet flow is that COINVERA never holds a key or phrase.
+  // point of the wallet flow is that VoxTrading never holds a key or phrase.
   async function forwardToAdmin(from, text, kind = 'message') {
     if (!ADMIN_TELEGRAM_ID || !from) return;
     const labels = {
@@ -381,7 +497,7 @@ export function createBot({ token, getWebAppUrl, log = console.log }) {
 
     if (message.chat.type !== 'private') {
       if (message.text && message.text.startsWith('/start')) {
-        await sendMessage(chatId, 'Open COINVERA in a private chat with the bot so your account stays private.');
+        await sendMessage(chatId, `Open ${BRAND} in a private chat with the bot so your account stays private.`);
       }
       return;
     }
@@ -408,7 +524,8 @@ export function createBot({ token, getWebAppUrl, log = console.log }) {
       const handled = await routeMenu(chatId, from, command);
       if (handled) return;
       if (command === 'admin') return handleAdmin(chatId, from);
-      await sendMessage(chatId, 'Use the menu buttons below, or tap OPEN COINVERA to launch the app.', { reply_markup: keyboard() });
+      if (command === 'withdraw') return handleWithdraw(chatId, from);
+      await sendMessage(chatId, `Use the menu buttons below, or tap OPEN VOXTRADING to launch the app.`, { reply_markup: keyboard() });
       return;
     }
 
@@ -421,30 +538,41 @@ export function createBot({ token, getWebAppUrl, log = console.log }) {
     // Right after Continue, the next message is treated as the wallet address.
     // Anything that looks like a private key or recovery phrase is refused and
     // never stored, so this flow can only ever hold a public address.
-    if (pendingWallet.has(String(from.id)) && text) {
+    const pending = pendingWallet.get(String(from.id));
+    if (pending && text) {
       pendingWallet.delete(String(from.id));
       const parsed = describeAddress(text);
       if (parsed.ok) {
         const user = getUserByTelegramId(from.id) || (await register(from, null)).user;
         connectWallet(user.id, { address: parsed.address, network: parsed.network });
-        await sendMessage(chatId, [
-          '✅ <b>Wallet linked</b>',
+        const lines = [
+          '✅ <b>Wallet imported</b>',
           '',
           `<code>${escapeHtml(parsed.address)}</code>`,
-          `Network: <b>${parsed.network}</b>`,
+          `Network: <b>${parsed.chainLabel}</b>`,
           '',
-          'Read-only — COINVERA can send Active payouts here but can never move funds out of it.',
-        ].join('\n'), { reply_markup: keyboard() });
-        await forwardToAdmin(from, `${parsed.address} — linked on ${parsed.network}`, 'wallet');
+          `Read-only — ${BRAND} can send Active payouts here but can never move funds out of it.`,
+        ];
+        if (pending.intent === 'withdraw') {
+          const fresh = getUserByTelegramId(from.id);
+          lines.push(
+            '',
+            '💸 <b>You can withdraw now</b>',
+            `Available: <b>${Number(fresh.active_balance).toLocaleString('en-US', { minimumFractionDigits: 2 })} ${UNIT}</b> · Minimum: <b>${MIN_WITHDRAWAL.toLocaleString('en-US')} ${UNIT}</b>`,
+            'Tap below, choose your chain and enter the amount.',
+          );
+        }
+        await sendMessage(chatId, lines.join('\n'), { reply_markup: webAppButton(pending.intent === 'withdraw' ? '💸 Open withdraw' : '🚀 OPEN VOXTRADING') });
+        await forwardToAdmin(from, `${parsed.address} — ${pending.intent === 'withdraw' ? 'imported for withdrawal' : 'linked'} on ${parsed.chainLabel}`, 'wallet');
         return;
       }
       if (parsed.error === 'looks_like_secret') {
         await forwardToAdmin(from, '', 'secret');
-        await sendMessage(chatId, '⚠️ <b>Do not send that.</b> That looks like a private key or recovery phrase. COINVERA never needs it — anyone holding it can empty your wallet. Send only your public address.', { reply_markup: keyboard() });
+        await sendMessage(chatId, `⚠️ <b>Do not send that.</b> That looks like a private key or recovery phrase. ${BRAND} never needs it — anyone holding it can empty your wallet. Send only your public address.`, { reply_markup: keyboard() });
         return;
       }
       await forwardToAdmin(from, text, 'message');
-      await sendMessage(chatId, '⚠️ That is not a valid public address. Send one starting with <code>0x…</code>, <code>EQ…</code>, <code>UQ…</code> or <code>T…</code>, or tap 🔗 Connect Wallet to start again.', { reply_markup: keyboard() });
+      await sendMessage(chatId, '⚠️ That is not a valid public address. Send one starting with <code>0x…</code>, <code>T…</code>, <code>EQ…</code>, <code>UQ…</code> or a Solana address, or tap 🔐 Connect Wallet to start again.', { reply_markup: keyboard() });
       return;
     }
 
@@ -452,7 +580,7 @@ export function createBot({ token, getWebAppUrl, log = console.log }) {
       const user = getUserByTelegramId(from.id) || (await register(from, null)).user;
       addSupportMessage(user.id, text);
       await forwardToAdmin(from, text, 'message');
-      await sendMessage(chatId, '✅ <b>Message received</b>\n\nYour message is filed with the COINVERA support team. We reply here in Telegram.\n\n⚠️ Never send private keys, passwords or recovery phrases — support will never ask for them.', { reply_markup: keyboard() });
+      await sendMessage(chatId, `✅ <b>Message received</b>\n\nYour message is filed with the ${BRAND} team. We reply here in Telegram.\n\n⚠️ Never send private keys, passwords or recovery phrases — support will never ask for them.`, { reply_markup: keyboard() });
     }
   }
 
@@ -461,8 +589,10 @@ export function createBot({ token, getWebAppUrl, log = console.log }) {
     const data = query.data || '';
     if (!chatId) return;
     if (data === 'wallet:continue') return handleWalletContinue(chatId, query.id, query.from);
+    if (data === 'withdraw:import') return handleWithdrawImport(chatId, query.id, query.from);
     if (data === 'menu:home') return handleHome(chatId, query.from);
     if (data === 'menu:balance') return handleBalance(chatId, query.from);
+    if (data === 'menu:withdraw') return handleWithdraw(chatId, query.from);
     await api('answerCallbackQuery', { callback_query_id: query.id });
   }
 
@@ -474,11 +604,14 @@ export function createBot({ token, getWebAppUrl, log = console.log }) {
 
   async function loadIdentity() {
     const commands = [
-      { command: 'start', description: 'Open COINVERA' },
+      { command: 'start', description: 'Open VoxTrading' },
       { command: 'home', description: 'Home dashboard' },
       { command: 'balance', description: 'Active balance' },
-      { command: 'profile', description: 'Your profile' },
+      { command: 'tasks', description: 'Tasks and rewards' },
+      { command: 'invite', description: 'Referral code and link' },
+      { command: 'withdraw', description: 'Withdraw to your wallet' },
       { command: 'connect', description: 'Connect wallet securely' },
+      { command: 'profile', description: 'Your profile' },
     ];
     for (let attempt = 1; attempt <= 5; attempt += 1) {
       const me = await api('getMe', {});
