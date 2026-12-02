@@ -1,5 +1,5 @@
 /**
- * End-to-end smoke test for the COINVERA API.
+ * End-to-end smoke test for the VoxTrading API.
  * Runs the real server against a throwaway database and exercises every
  * user-facing endpoint: session, duplicate-signup guard, tasks, wallet,
  * withdrawals, support and the admin dashboard.
@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 const rootDir = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const PORT = Number(process.env.SMOKE_PORT || 3477);
 const BASE = `http://127.0.0.1:${PORT}`;
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'coinvera-smoke-'));
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'voxtrading-smoke-'));
 
 let passed = 0;
 const failures = [];
@@ -90,7 +90,7 @@ try {
 
   const page = await fetch(`${BASE}/`);
   const html = await page.text();
-  check('index.html served', page.status === 200 && html.includes('COINVERA'));
+  check('index.html served', page.status === 200 && html.includes('VoxTrading'));
   const css = await fetch(`${BASE}/styles.css`);
   check('stylesheet served', css.status === 200);
   const client = await fetch(`${BASE}/app.js`);
@@ -209,5 +209,5 @@ if (failures.length) {
   console.error('Failures:\n - ' + failures.join('\n - '));
   process.exit(1);
 }
-console.log('COINVERA smoke test passed.');
+console.log('VoxTrading smoke test passed.');
 process.exit(0);

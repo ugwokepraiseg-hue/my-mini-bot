@@ -1,8 +1,8 @@
 {
-  "name": "coinvera",
+  "name": "voxtrading",
   "version": "1.0.0",
   "private": true,
-  "description": "COINVERA — Telegram bot and Mini App",
+  "description": "VoxTrading — Telegram bot and Mini App",
   "type": "module",
   "main": "server.js",
   "engines": {

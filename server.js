@@ -139,7 +139,7 @@ const GUEST_PATTERN = /^[A-Za-z0-9-]{8,64}$/;
 
 function resolveIdentity(req, url) {
   const initData = String(req.headers['x-telegram-init-data'] || url.searchParams.get('initData') || '');
-  const guestKey = String(req.headers['x-coinvera-guest'] || url.searchParams.get('guest') || '');
+  const guestKey = String(req.headers['x-voxtrading-guest'] || url.searchParams.get('guest') || '');
   const guest = GUEST_PATTERN.test(guestKey);
 
   if (BOT_TOKEN) {
@@ -184,7 +184,7 @@ function resolveIdentity(req, url) {
       id: '0',
       first_name: 'Preview',
       last_name: 'User',
-      username: 'coinvera_preview',
+      username: 'voxtrading_preview',
       language_code: 'en',
     },
   };
@@ -224,7 +224,7 @@ function requireUser(req, url, res) {
       diagnostics: identity.diagnostics || null,
       message:
         identity.error === 'init_data_missing'
-          ? 'Open COINVERA from inside Telegram so your account can be verified.'
+          ? 'Open VoxTrading from inside Telegram so your account can be verified.'
           : 'Telegram sign-in could not be verified. Close the app and open it again from the bot button.',
     });
     return null;
@@ -425,8 +425,8 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`[coinvera] listening on http://${HOST}:${PORT}`);
-  console.log(`[coinvera] mode: ${PREVIEW_MODE ? 'preview (BOT_TOKEN not set)' : 'live'}`);
+  console.log(`[voxtrading] listening on http://${HOST}:${PORT}`);
+  console.log(`[voxtrading] mode: ${PREVIEW_MODE ? 'preview (BOT_TOKEN not set)' : 'live'}`);
 });
 
 let bot = null;
@@ -434,11 +434,11 @@ if (BOT_TOKEN) {
   bot = createBot({ token: BOT_TOKEN, getWebAppUrl });
   bot.start().catch((error) => console.error('[bot] fatal', error.message || error));
 } else {
-  console.log('[coinvera] BOT_TOKEN not set — bot polling disabled, Mini App runs in preview mode');
+  console.log('[voxtrading] BOT_TOKEN not set — bot polling disabled, Mini App runs in preview mode');
 }
 
 function shutdown(signal) {
-  console.log(`[coinvera] ${signal} received, shutting down`);
+  console.log(`[voxtrading] ${signal} received, shutting down`);
   if (bot) bot.stop();
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 5000).unref();

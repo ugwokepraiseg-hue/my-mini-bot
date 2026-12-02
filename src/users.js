@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { db, nowIso, transaction } from './db.js';
+import { detectChain, getChain } from './chains.js';
 
 export const ADMIN_TELEGRAM_ID = String(process.env.ADMIN_TELEGRAM_ID || '8463629333');
 export const SIGNUP_MIN = 5000;
@@ -16,12 +17,12 @@ function randomSignupBonus() {
 function makeReferralCode() {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   for (let attempt = 0; attempt < 40; attempt += 1) {
-    let code = 'CV';
+    let code = 'VX';
     for (let index = 0; index < 5; index += 1) code += alphabet[crypto.randomInt(0, alphabet.length)];
     const taken = db.prepare('SELECT 1 AS found FROM users WHERE referral_code = ?').get(code);
     if (!taken) return code;
   }
-  return `CV${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+  return `VX${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
 }
 
 export function getUserById(id) {
@@ -177,33 +178,41 @@ export function claimTask(userId, code) {
   return { ok: true, points: task.reward_points, user: getUserById(userId) };
 }
 
-const EVM_PATTERN = /^0x[0-9a-fA-F]{40}$/;
-const TON_PATTERN = /^(EQ|UQ)[A-Za-z0-9_-]{46}$/;
-const TRON_PATTERN = /^T[1-9A-HJ-NP-Za-km-z]{33}$/;
-
-export function describeAddress(address) {
+/**
+ * Validates a PUBLIC wallet address, optionally against the chain the user chose.
+ * Secret-shaped input is refused before any pattern check so it can never be
+ * stored, logged or forwarded.
+ */
+export function describeAddress(address, chainId = null) {
   const value = String(address || '').trim();
   if (!value) return { ok: false, error: 'address_missing' };
   // Never accept secrets, even if a user pastes them by mistake.
   const words = value.split(/\s+/).filter(Boolean);
   if (words.length >= 6) return { ok: false, error: 'looks_like_secret' };
   if (/^[0-9a-fA-F]{64}$/.test(value)) return { ok: false, error: 'looks_like_secret' };
-  if (EVM_PATTERN.test(value)) return { ok: true, address: value, network: 'EVM' };
-  if (TON_PATTERN.test(value)) return { ok: true, address: value, network: 'TON' };
-  if (TRON_PATTERN.test(value)) return { ok: true, address: value, network: 'TRON' };
-  return { ok: false, error: 'address_invalid' };
+  if (chainId) {
+    const chain = getChain(chainId);
+    if (!chain) return { ok: false, error: 'chain_unknown' };
+    if (!chain.pattern.test(value)) {
+      return { ok: false, error: 'address_invalid', expected: chain.label, placeholder: chain.placeholder };
+    }
+    return { ok: true, address: value, network: chain.id, chainLabel: chain.label };
+  }
+  const detected = detectChain(value);
+  if (!detected) return { ok: false, error: 'address_invalid' };
+  return { ok: true, address: value, network: detected.id, chainLabel: detected.label };
 }
 
 export function connectWallet(userId, { address, network }) {
-  const parsed = describeAddress(address);
-  if (!parsed.ok) return { ok: false, error: parsed.error };
+  const parsed = describeAddress(address, network || null);
+  if (!parsed.ok) return { ok: false, error: parsed.error, expected: parsed.expected, placeholder: parsed.placeholder };
 
   const user = getUserById(userId);
   if (!user) return { ok: false, error: 'user_not_found' };
 
   const now = nowIso();
   db.prepare('UPDATE users SET wallet_address = ?, wallet_network = ?, wallet_connected_at = ? WHERE id = ?')
-    .run(parsed.address, network || parsed.network, now, userId);
+    .run(parsed.address, parsed.network, now, userId);
   addActivity(userId, `wallet_connect:${Date.now()}`, 'Wallet linked (read-only)', 0, 'WALLET');
 
   return { ok: true, user: getUserById(userId) };
@@ -267,14 +276,22 @@ export function requestWithdrawal(userId, { amount, address, network }) {
   if (value > user.active_balance) return { ok: false, error: 'insufficient_balance' };
 
   const target = String(address || user.wallet_address || '').trim();
-  const parsed = describeAddress(target);
-  if (!parsed.ok) return { ok: false, error: parsed.error === 'address_missing' ? 'wallet_required' : parsed.error };
+  const chainId = network || user.wallet_network || null;
+  const parsed = describeAddress(target, chainId);
+  if (!parsed.ok) {
+    return {
+      ok: false,
+      error: parsed.error === 'address_missing' ? 'wallet_required' : parsed.error,
+      expected: parsed.expected,
+      placeholder: parsed.placeholder,
+    };
+  }
 
   transaction(() => {
     db.prepare('INSERT INTO withdrawals (user_id, amount, address, network, status, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(userId, value, parsed.address, network || parsed.network, 'pending', nowIso());
+      .run(userId, value, parsed.address, parsed.network, 'pending', nowIso());
     db.prepare('UPDATE users SET active_balance = active_balance - ? WHERE id = ?').run(value, userId);
-    addActivity(userId, `withdrawal:${Date.now()}`, 'Withdrawal request submitted', value, UNIT);
+    addActivity(userId, `withdrawal:${Date.now()}`, `Withdrawal request — ${parsed.chainLabel || parsed.network}`, value, UNIT);
   });
 
   return { ok: true, user: getUserById(userId) };

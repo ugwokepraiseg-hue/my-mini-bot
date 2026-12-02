@@ -56,7 +56,7 @@ function readInitData() {
 }
 
 function deviceId() {
-  const key = 'coinvera_device';
+  const key = 'voxtrading_device';
   let id = '';
   try { id = localStorage.getItem(key) || ''; } catch { /* storage blocked */ }
   if (!/^[A-Za-z0-9-]{8,64}$/.test(id)) {
@@ -72,7 +72,7 @@ function deviceId() {
 async function api(path, { method = 'GET', body } = {}) {
   const headers = { 'content-type': 'application/json' };
   if (state.initData) headers['x-telegram-init-data'] = state.initData;
-  else headers['x-coinvera-guest'] = deviceId();
+  else headers['x-voxtrading-guest'] = deviceId();
   const response = await fetch(path, {
     method,
     headers,
@@ -333,7 +333,7 @@ function render() {
   $('preview-banner').classList.toggle('hidden', !config.preview);
 
   // home
-  $('home-name').textContent = user.displayName || 'COINVERA user';
+  $('home-name').textContent = user.displayName || 'VoxTrading user';
   $('home-balance').textContent = fmt(user.activeBalance);
   $('home-points').textContent = fmt(user.points);
   $('home-status').textContent = user.status || 'Active';
@@ -358,7 +358,7 @@ function render() {
   // profile
   const initial = (user.displayName || 'C').trim().charAt(0).toUpperCase();
   $('profile-avatar').textContent = initial || 'C';
-  $('profile-name').textContent = user.displayName || 'COINVERA user';
+  $('profile-name').textContent = user.displayName || 'VoxTrading user';
   $('profile-username').textContent = user.username ? `@${user.username}` : 'No public username';
   $('profile-status').textContent = user.status || 'Active';
   $('profile-tgid').textContent = user.telegramId;
@@ -499,7 +499,7 @@ async function copyCode() {
 
 function shareCode() {
   const { code, link } = state.data.referrals;
-  const text = `Join me on COINVERA and claim your Active welcome bonus. Use my code ${code}`;
+  const text = `Join me on VoxTrading and claim your Active welcome bonus. Use my code ${code}`;
   const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(text)}`;
   try {
     if (tg && tg.openTelegramLink) {
@@ -575,7 +575,7 @@ async function boot() {
     const reason = detail.error || error.message || 'unknown';
     if (error.status === 401) {
       $('auth-error-text').textContent =
-        detail.message || 'COINVERA verifies every account with Telegram. Open the app from the bot button to continue.';
+        detail.message || 'VoxTrading verifies every account with Telegram. Open the app from the bot button to continue.';
     } else {
       $('auth-error-text').textContent = 'The service is temporarily unavailable. Please reopen the app in a moment.';
     }

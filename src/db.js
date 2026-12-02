@@ -5,7 +5,7 @@ import path from 'node:path';
 export const dataDir = process.env.DATA_DIR || path.join(process.cwd(), 'data');
 fs.mkdirSync(dataDir, { recursive: true });
 
-export const dbPath = process.env.DATABASE_PATH || path.join(dataDir, 'coinvera.db');
+export const dbPath = process.env.DATABASE_PATH || path.join(dataDir, 'voxtrading.db');
 export const db = new DatabaseSync(dbPath);
 
 db.exec('PRAGMA journal_mode = WAL');
@@ -102,7 +102,7 @@ CREATE TABLE IF NOT EXISTS kv (
 export const TASK_SEED = [
   {
     code: 'join_channel',
-    title: 'Join the COINVERA channel',
+    title: 'Join the VoxTrading channel',
     description: 'Follow official announcements so you never miss a reward drop.',
     reward_points: 250,
     requirement: 'none',
@@ -121,7 +121,7 @@ export const TASK_SEED = [
   {
     code: 'invite_friend',
     title: 'Invite your first friend',
-    description: 'Share your referral code and earn when a friend joins COINVERA.',
+    description: 'Share your referral code and earn when a friend joins VoxTrading.',
     reward_points: 750,
     requirement: 'referral',
     action_label: 'Open invite page',
@@ -129,7 +129,7 @@ export const TASK_SEED = [
   },
   {
     code: 'read_guide',
-    title: 'Read the COINVERA guide',
+    title: 'Read the VoxTrading guide',
     description: 'Learn how Active balance, rewards and payouts work.',
     reward_points: 150,
     requirement: 'none',

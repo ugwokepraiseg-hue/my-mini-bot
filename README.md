@@ -1,9 +1,9 @@
-# COINVERA
+# VoxTrading
 
 A complete Telegram bot + Telegram Mini App for a rewards program, built on a
 zero-dependency Node server with SQLite persistence.
 
-- **Bot** — welcome message, `OPEN COINVERA` Mini App button, persistent menu
+- **Bot** — welcome message, `OPEN VoxTrading` Mini App button, persistent menu
   (Home, Balance, Profile, Connect Wallet, Wallet Information, Help), referral
   links, admin commands.
 - **Mini App** — premium black / emerald / gold interface, Android-first,
@@ -29,7 +29,7 @@ before wiring the bot. Authentication is enforced as soon as `BOT_TOKEN` is set.
 | --- | --- | --- |
 | `BOT_TOKEN` | yes (live) | BotFather token. Also derives the Mini App signature key. |
 | `ADMIN_TELEGRAM_ID` | no | Telegram ID allowed to open the admin dashboard. Defaults to `8463629333`. |
-| `WEBAPP_URL` | no | Public https URL used by the `OPEN COINVERA` button. Falls back to the origin of the first request. |
+| `WEBAPP_URL` | no | Public https URL used by the `OPEN VoxTrading` button. Falls back to the origin of the first request. |
 | `PORT` | no | HTTP port, default `3000`. The server binds `0.0.0.0`. |
 | `DATA_DIR` | no | SQLite location, default `./data`. |
 
@@ -68,13 +68,13 @@ enforced by `UNIQUE(user_id, task_id)`. Requirements (`wallet`, `referral`,
 native Telegram share sheet. A referral is recorded only for a genuinely new
 Telegram account, and self-referral is rejected.
 
-**Wallet connection — read-only by design.** COINVERA links a **public address**
+**Wallet connection — read-only by design.** VoxTrading links a **public address**
 plus a network label. The server validates the address format (EVM, TON, TRON),
 stores nothing else, and explicitly rejects private-key-shaped input and
 12/24-word phrases with `looks_like_secret`. An address can receive funds and be
 inspected on a block explorer; it cannot move funds.
 
-> COINVERA never asks for a private key, password or recovery phrase. In the bot,
+> VoxTrading never asks for a private key, password or recovery phrase. In the bot,
 > **Connect Wallet** explains how a secure read-only connection works, offers
 > **Continue**, and then returns a written explanation of the process and the
 > safety rules. It never requests a key or phrase.
