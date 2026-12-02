@@ -112,19 +112,30 @@ function errorText(code, extra = {}) {
     case 'insufficient_balance':
       return 'Not enough Active for that amount.';
     case 'below_minimum':
+    case 'amount_below_minimum':
       return `Minimum withdrawal is ${pts(MIN())} ${UNIT()}.`;
     case 'invalid_address':
+    case 'address_invalid':
     case 'address_mismatch':
       return extra.placeholder
         ? `That address does not match ${chainName(extra.network) || 'this chain'}. Expected ${extra.placeholder}`
         : 'That address does not match the selected chain.';
+    case 'chain_unknown':
+      return 'Pick the network you want to be paid on.';
     case 'looks_like_secret':
       return 'Never send a private key or recovery phrase — public address only.';
     case 'task_not_found':
       return 'That task is no longer available.';
     case 'already_completed':
       return 'You already claimed that reward.';
+    case 'requirement_wallet':
+      return 'Import your wallet address to unlock this task.';
+    case 'requirement_referral':
+      return 'Invite at least one friend to unlock this task.';
+    case 'requirement_profile':
+      return 'Complete your Telegram profile to unlock this task.';
     case 'amount_missing':
+    case 'amount_invalid':
       return 'Enter the amount you want to withdraw.';
     case 'forbidden':
       return 'Admins only.';
