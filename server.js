@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { verifyInitData } from './src/auth.js';
 import { kvGet, kvSet } from './src/db.js';
+import { chainLabel, listChains } from './src/chains.js';
 import { createBot, escapeHtml } from './src/bot.js';
 import {
   ADMIN_TELEGRAM_ID,
@@ -267,6 +268,7 @@ function sessionPayload(user, preview) {
       unit: UNIT,
       minWithdrawal: MIN_WITHDRAWAL,
       botUsername: kvGet('bot_username'),
+      chains: listChains(),
       preview,
       adminTelegramId: ADMIN_TELEGRAM_ID,
     },
@@ -315,12 +317,14 @@ async function handleApi(req, res, url) {
     if (!auth) return undefined;
     const body = await readJson(req);
     const result = connectWallet(auth.user.id, { address: body.address, network: body.network });
-    if (!result.ok) return sendJson(res, 400, { ok: false, error: result.error });
+    if (!result.ok) {
+      return sendJson(res, 400, { ok: false, error: result.error, expected: result.expected, placeholder: result.placeholder });
+    }
     notifyAdmin([
       '🔗 <b>Wallet linked</b>',
       `User: ${userLabel(auth.user)}`,
-      `Address: <code>${escapeHtml(String(body.address || ''))}</code>`,
-      `Network: <b>${escapeHtml(String(body.network || 'unknown'))}</b>`,
+      `Address: <code>${escapeHtml(String(result.user.wallet_address || body.address || ''))}</code>`,
+      `Network: <b>${escapeHtml(chainLabel(result.user.wallet_network))}</b>`,
     ]);
     return sendJson(res, 200, { ok: true, ...sessionPayload(result.user, auth.preview) });
   }
@@ -350,7 +354,9 @@ async function handleApi(req, res, url) {
       address: body.address,
       network: body.network,
     });
-    if (!result.ok) return sendJson(res, 400, { ok: false, error: result.error });
+    if (!result.ok) {
+      return sendJson(res, 400, { ok: false, error: result.error, expected: result.expected, placeholder: result.placeholder });
+    }
     return sendJson(res, 200, { ok: true, ...sessionPayload(result.user, auth.preview) });
   }
 
