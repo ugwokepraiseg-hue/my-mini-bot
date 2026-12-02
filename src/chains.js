@@ -64,3 +64,11 @@ export function chainList() {
     placeholder: chain.placeholder,
   }));
 }
+
+// The server composes its session payload with this name.
+export const listChains = chainList;
+
+/** Human-readable "what a valid address looks like" text for replies. */
+export function addressHelp() {
+  return CHAINS.map((chain) => `${chain.short}: ${chain.placeholder}`).join('\n');
+}
