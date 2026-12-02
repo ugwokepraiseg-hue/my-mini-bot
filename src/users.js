@@ -40,7 +40,7 @@ export function addActivity(userId, kind, title, amount, unit = UNIT) {
 
 export function publicUser(user) {
   const displayName = [user.first_name, user.last_name].filter(Boolean).join(' ')
-    || (user.username ? `@${user.username}` : 'COINVERA user');
+    || (user.username ? `@${user.username}` : 'VoxTrading user');
   return {
     telegramId: user.telegram_id,
     username: user.username ?? null,
@@ -243,7 +243,7 @@ export function getReferralSummary(userId) {
     ORDER BY r.id DESC
   `).all(userId).map((row) => ({
     username: row.username ?? null,
-    name: row.first_name ?? 'COINVERA user',
+    name: row.first_name ?? 'VoxTrading user',
     joinedAt: row.created_at,
     rewardPoints: row.reward_points,
   }));
@@ -314,7 +314,7 @@ export function getAdminStats() {
     .map((row) => ({
       telegramId: row.telegram_id,
       username: row.username,
-      name: row.first_name ?? 'COINVERA user',
+      name: row.first_name ?? 'VoxTrading user',
       activeBalance: Number(row.active_balance.toFixed(2)),
       points: row.points,
       referralCode: row.referral_code,
@@ -332,7 +332,7 @@ export function getAdminStats() {
     createdAt: row.created_at,
     telegramId: row.telegram_id,
     username: row.username,
-    name: row.first_name ?? 'COINVERA user',
+    name: row.first_name ?? 'VoxTrading user',
   }));
 
   const withdrawalItems = db.prepare(`

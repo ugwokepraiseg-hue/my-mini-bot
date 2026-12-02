@@ -15,7 +15,7 @@ import {
   describeAddress,
 } from './users.js';
 import { kvGet, kvSet } from './db.js';
-import { chainLabel } from './chains.js';
+import { addressHelp, chainLabel } from './chains.js';
 
 const BRAND = 'VoxTrading';
 
@@ -571,8 +571,21 @@ export function createBot({ token, getWebAppUrl, log = console.log }) {
         await sendMessage(chatId, `⚠️ <b>Do not send that.</b> That looks like a private key or recovery phrase. ${BRAND} never needs it — anyone holding it can empty your wallet. Send only your public address.`, { reply_markup: keyboard() });
         return;
       }
+      // A wrong address keeps the import open: the user just sends the correct one
+      // instead of walking through the whole flow again, and the reply lists every
+      // accepted format so the fix is obvious without contacting support.
+      pendingWallet.set(String(from.id), pending);
       await forwardToAdmin(from, text, 'message');
-      await sendMessage(chatId, '⚠️ That is not a valid public address. Send one starting with <code>0x…</code>, <code>T…</code>, <code>EQ…</code>, <code>UQ…</code> or a Solana address, or tap 🔐 Connect Wallet to start again.', { reply_markup: keyboard() });
+      await sendMessage(chatId, [
+        '⚠️ <b>That is not a valid wallet address.</b>',
+        '',
+        'Send the <b>public</b> address you want to be paid to. Accepted formats:',
+        `<i>${escapeHtml(addressHelp())}</i>`,
+        '',
+        'Examples: <code>0x…</code> Ethereum/BNB/Polygon, <code>T…</code> TRON, <code>EQ…</code> TON, <code>bc1…</code> Bitcoin.',
+        '',
+        'No private key and no recovery phrase — only the public address. Send it now and I will import it.',
+      ].join('\n'));
       return;
     }
 

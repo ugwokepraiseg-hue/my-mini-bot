@@ -184,7 +184,7 @@ function activityList(items, emptyText) {
       <div class="vt-row">
         <div class="vt-row-main">
           <b>${esc(item.title)}</b>
-          <span>${esc(when(item.created_at))}</span>
+          <span>${esc(when(item.created_at || item.createdAt))}</span>
         </div>
         ${amount ? `<div class="vt-amount${amount < 0 ? ' neg' : ''}">${amount < 0 ? '−' : '+'}${pts(Math.abs(amount))} ${esc(item.unit || '')}</div>` : ''}
       </div>`;
