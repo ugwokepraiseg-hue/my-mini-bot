@@ -1,594 +1,658 @@
+/**
+ * VoxTrading Mini App client.
+ *
+ * Every screen renders from one /api/session payload, so a claim, a wallet import
+ * or a withdrawal refreshes the whole dashboard in a single round trip. The wallet
+ * flow only ever handles a PUBLIC address — there is no field for a key or phrase.
+ */
 const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+if (tg) {
+  try {
+    tg.ready();
+    tg.expand();
+    tg.setHeaderColor('#05070a');
+    tg.setBackgroundColor('#05070a');
+    if (typeof tg.disableVerticalSwipes === 'function') tg.disableVerticalSwipes();
+  } catch {
+    // Older clients expose a partial SDK; the app still works without it.
+  }
+}
 
-const TABS = ['home', 'balance', 'tasks', 'profile'];
 const state = {
-  data: null,
+  session: null,
   view: 'home',
+  error: null,
   busy: false,
-  initData: '',
+  afterConnect: null,
 };
 
-const $ = (id) => document.getElementById(id);
-const num = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
+const el = {
+  main: document.getElementById('main'),
+  tabs: document.getElementById('tabs'),
+  refresh: document.getElementById('refresh'),
+  toast: document.getElementById('toast'),
+  banner: document.getElementById('preview-banner'),
+};
 
-function fmt(value) {
-  const n = Number(value || 0);
-  return num.format(Number.isInteger(n) ? n : Math.round(n * 100) / 100);
-}
+const UNIT = () => state.session?.config?.unit || 'ACTIVE';
+const MIN = () => Number(state.session?.config?.minWithdrawal || 0);
+const CHAINS = () => state.session?.config?.chains || [];
 
-function money(value) {
-  return `${fmt(value)} Active`;
-}
-
-function shortDate(iso) {
-  if (!iso) return '—';
+const nf = (value, digits = 2) =>
+  Number(value || 0).toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+const pts = (value) => Number(value || 0).toLocaleString('en-US');
+const esc = (value) =>
+  String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+const when = (iso) => {
   const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '—';
-  return date.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+};
+const shortAddr = (address) => (address && address.length > 14 ? `${address.slice(0, 8)}…${address.slice(-6)}` : address || '');
+
+function chainName(id) {
+  const chain = CHAINS().find((item) => item.id === id);
+  return chain ? chain.label : id || '—';
 }
 
-function toast(message, isError = false) {
-  const el = $('toast');
-  el.textContent = message;
-  el.classList.toggle('error', Boolean(isError));
-  el.classList.add('show');
-  clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => el.classList.remove('show'), 3200);
-}
-
-function haptic(type = 'light') {
+function haptic(style = 'light') {
   try {
-    if (!tg || !tg.HapticFeedback) return;
-    if (type === 'success' || type === 'error') tg.HapticFeedback.notificationOccurred(type);
-    else tg.HapticFeedback.impactOccurred(type);
-  } catch { /* haptics are optional */ }
-}
-
-function readInitData() {
-  if (tg && tg.initData) return tg.initData;
-  const hash = window.location.hash.replace(/^#/, '');
-  if (hash) {
-    const params = new URLSearchParams(hash);
-    const value = params.get('tgWebAppData');
-    if (value) return value;
+    tg?.HapticFeedback?.impactOccurred(style);
+  } catch {
+    // Haptics are cosmetic.
   }
-  return new URLSearchParams(window.location.search).get('initData') || '';
 }
 
-function deviceId() {
-  const key = 'voxtrading_device';
-  let id = '';
-  try { id = localStorage.getItem(key) || ''; } catch { /* storage blocked */ }
-  if (!/^[A-Za-z0-9-]{8,64}$/.test(id)) {
-    const raw = typeof crypto !== 'undefined' && crypto.randomUUID
-      ? crypto.randomUUID()
-      : `dev${Date.now()}${Math.random().toString(16).slice(2)}`;
-    id = raw.replace(/[^A-Za-z0-9-]/g, '').slice(0, 64);
-    try { localStorage.setItem(key, id); } catch { /* storage blocked */ }
+function guestId() {
+  let id = null;
+  try {
+    id = localStorage.getItem('vt_guest_id');
+    if (!id) {
+      id = `g_${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+      localStorage.setItem('vt_guest_id', id);
+    }
+  } catch {
+    id = `g_${Math.random().toString(36).slice(2)}`;
   }
   return id;
 }
 
+let toastTimer = null;
+function toast(message, isError = false) {
+  if (!el.toast) return;
+  el.toast.textContent = message;
+  el.toast.className = `vt-toast show${isError ? ' err' : ''}`;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    el.toast.className = 'vt-toast';
+  }, 3200);
+}
+
 async function api(path, { method = 'GET', body } = {}) {
-  const headers = { 'content-type': 'application/json' };
-  if (state.initData) headers['x-telegram-init-data'] = state.initData;
-  else headers['x-voxtrading-guest'] = deviceId();
-  const response = await fetch(path, {
-    method,
-    headers,
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  let data = null;
-  try { data = await response.json(); } catch { data = { ok: false, error: 'bad_response' }; }
-  if (!response.ok || data.ok === false) {
-    const error = new Error(data.error || `http_${response.status}`);
-    error.status = response.status;
-    error.data = data;
-    throw error;
+  const headers = { 'x-voxtrading-guest': guestId() };
+  const init = tg && tg.initData ? tg.initData : '';
+  if (init) headers['x-telegram-init-data'] = init;
+  if (body) headers['content-type'] = 'application/json';
+  try {
+    const response = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined });
+    const data = await response.json().catch(() => ({ ok: false, error: 'bad_response' }));
+    if (!response.ok && !data.error) data.error = `http_${response.status}`;
+    return data;
+  } catch {
+    return { ok: false, error: 'network' };
   }
-  return data;
 }
 
-/* ---------------- rendering ---------------- */
-
-function activityRow(item) {
-  const li = document.createElement('li');
-  const main = document.createElement('div');
-  main.className = 'row-main';
-  const title = document.createElement('span');
-  title.className = 'row-title';
-  title.textContent = item.title;
-  const sub = document.createElement('span');
-  sub.className = 'row-sub';
-  sub.textContent = shortDate(item.createdAt);
-  main.append(title, sub);
-
-  const value = document.createElement('span');
-  if (!item.amount || item.unit === 'WALLET') {
-    value.className = 'row-value';
-    value.textContent = '—';
-  } else {
-    const isPoints = item.unit === 'POINTS';
-    value.className = `row-value ${isPoints ? 'pos' : 'neg'}`;
-    value.textContent = isPoints ? `+${fmt(item.amount)} pts` : `+${fmt(item.amount)} Active`;
+function errorText(code, extra = {}) {
+  switch (code) {
+    case 'network':
+      return 'No connection. Check your network and try again.';
+    case 'wallet_required':
+      return 'Import your wallet address first.';
+    case 'insufficient_balance':
+      return 'Not enough Active for that amount.';
+    case 'below_minimum':
+      return `Minimum withdrawal is ${pts(MIN())} ${UNIT()}.`;
+    case 'invalid_address':
+    case 'address_mismatch':
+      return extra.placeholder
+        ? `That address does not match ${chainName(extra.network) || 'this chain'}. Expected ${extra.placeholder}`
+        : 'That address does not match the selected chain.';
+    case 'looks_like_secret':
+      return 'Never send a private key or recovery phrase — public address only.';
+    case 'task_not_found':
+      return 'That task is no longer available.';
+    case 'already_completed':
+      return 'You already claimed that reward.';
+    case 'amount_missing':
+      return 'Enter the amount you want to withdraw.';
+    case 'forbidden':
+      return 'Admins only.';
+    default:
+      return 'Something went wrong. Please try again.';
   }
-  li.append(main, value);
-  return li;
 }
 
-function fillList(container, items, emptyText) {
-  container.replaceChildren();
+/* ---------- views ---------- */
+
+function balanceCard(s) {
+  return `
+  <section class="vt-card vt-balance">
+    <div class="vt-balance-label">Active balance</div>
+    <div class="vt-balance-value">${nf(s.user.active_balance)}</div>
+    <div class="vt-balance-sub">${esc(s.config.unit)} · withdrawable from ${pts(s.config.minWithdrawal)} ${esc(s.config.unit)}</div>
+    <div class="vt-pill-row">
+      <span class="vt-pill">⭐ ${pts(s.user.points)} points</span>
+      <span class="vt-pill gold">🎯 ${pts(s.summary.tasksCompleted)} tasks</span>
+      <span class="vt-pill">🤝 ${pts(s.referrals.count)} referrals</span>
+    </div>
+  </section>`;
+}
+
+function walletMiniCard(s) {
+  const u = s.user;
+  if (!u.wallet_address) {
+    return `
+    <section class="vt-card">
+      <div class="vt-section-title"><h2>Wallet</h2><button class="vt-link" data-view="wallet">Import</button></div>
+      <div class="vt-empty"><span>🔐</span>No wallet linked yet. Import your <b>public</b> address to receive withdrawals.</div>
+      <button class="vt-btn ghost" data-view="wallet">🔐 Import wallet</button>
+    </section>`;
+  }
+  return `
+  <section class="vt-card">
+    <div class="vt-section-title"><h2>Wallet</h2><button class="vt-link" data-view="wallet">Manage</button></div>
+    <div class="vt-row">
+      <div class="vt-row-main">
+        <b>${esc(chainName(u.wallet_network))}</b>
+        <span>${esc(shortAddr(u.wallet_address))}</span>
+      </div>
+      <span class="vt-done">Read-only</span>
+    </div>
+    <button class="vt-btn gold" data-view="withdraw">💸 Withdraw Active</button>
+  </section>`;
+}
+
+function activityList(items, emptyText) {
   if (!items || !items.length) {
-    const li = document.createElement('li');
-    li.className = 'empty';
-    li.textContent = emptyText;
-    container.append(li);
-    return;
+    return `<div class="vt-empty"><span>🕘</span>${esc(emptyText)}</div>`;
   }
-  items.forEach((item) => container.append(activityRow(item)));
+  return items
+    .map((item) => {
+      const amount = Number(item.amount || 0);
+      return `
+      <div class="vt-row">
+        <div class="vt-row-main">
+          <b>${esc(item.title)}</b>
+          <span>${esc(when(item.created_at))}</span>
+        </div>
+        ${amount ? `<div class="vt-amount${amount < 0 ? ' neg' : ''}">${amount < 0 ? '−' : '+'}${pts(Math.abs(amount))} ${esc(item.unit || '')}</div>` : ''}
+      </div>`;
+    })
+    .join('');
 }
 
-function renderTasks() {
-  const list = $('task-list');
-  const tasks = state.data.tasks || [];
-  list.replaceChildren();
-
-  if (!tasks.length) {
-    const p = document.createElement('p');
-    p.className = 'empty';
-    p.textContent = 'New tasks are added regularly. Check back soon.';
-    list.append(p);
-    return;
-  }
-
-  tasks.forEach((task) => {
-    const card = document.createElement('div');
-    card.className = `task${task.completed ? ' done' : ''}`;
-
-    const icon = document.createElement('div');
-    icon.className = 'task-icon';
-    icon.textContent = task.completed ? '✅' : '🎯';
-
-    const body = document.createElement('div');
-    body.className = 'task-body';
-
-    const title = document.createElement('h4');
-    title.textContent = task.title;
-
-    const desc = document.createElement('p');
-    desc.textContent = task.description;
-
-    const meta = document.createElement('div');
-    meta.className = 'task-meta';
-
-    const reward = document.createElement('span');
-    reward.className = 'reward';
-    reward.textContent = `+${fmt(task.rewardPoints)} Active Points`;
-    meta.append(reward);
-
-    if (task.completed) {
-      const done = document.createElement('span');
-      done.className = 'claimed';
-      done.textContent = '✓ Completed';
-      meta.append(done);
-    } else {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.textContent = task.actionLabel || 'Complete';
-      button.addEventListener('click', () => claimTask(task.code, button));
-      meta.append(button);
-    }
-
-    body.append(title, desc, meta);
-    card.append(icon, body);
-    list.append(card);
-  });
+function homeView(s) {
+  const recent = (s.activity || []).slice(0, 4);
+  return `
+  ${balanceCard(s)}
+  <section class="vt-actions">
+    <button class="vt-action" data-view="tasks"><span>🎯</span>Tasks</button>
+    <button class="vt-action" data-view="invite"><span>🎁</span>Invite</button>
+    <button class="vt-action" data-view="withdraw"><span>💸</span>Withdraw</button>
+  </section>
+  ${walletMiniCard(s)}
+  <section class="vt-card">
+    <div class="vt-section-title"><h2>Recent activity</h2><button class="vt-link" data-view="activity">See all</button></div>
+    ${activityList(recent, 'Your rewards and withdrawals will appear here.')}
+  </section>
+  <section class="vt-card">
+    <div class="vt-section-title"><h2>How Active works</h2></div>
+    <p class="vt-hint">Active is your VoxTrading reward balance. Complete tasks and invite friends to grow it, then request a withdrawal to your own wallet — requests are reviewed before payout, and Active is a reward unit, not fiat currency.</p>
+  </section>`;
 }
 
-function renderReferrals() {
-  const { referrals, user } = state.data;
-  $('referral-code').textContent = referrals.code || user.referralCode || '—';
-  $('referral-count').textContent = fmt(referrals.count);
-  $('referral-points').textContent = fmt(referrals.pointsEarned);
-
-  const list = $('referral-list');
-  list.replaceChildren();
-  if (!referrals.items || !referrals.items.length) {
-    const li = document.createElement('li');
-    li.className = 'empty';
-    li.textContent = 'No referrals yet — share your code to start earning.';
-    list.append(li);
-    return;
-  }
-  referrals.items.forEach((item) => {
-    const li = document.createElement('li');
-    const main = document.createElement('div');
-    main.className = 'row-main';
-    const title = document.createElement('span');
-    title.className = 'row-title';
-    title.textContent = item.username ? `@${item.username}` : item.name;
-    const sub = document.createElement('span');
-    sub.className = 'row-sub';
-    sub.textContent = `Joined ${shortDate(item.joinedAt)}`;
-    main.append(title, sub);
-    const value = document.createElement('span');
-    value.className = 'row-value pos';
-    value.textContent = `+${fmt(item.rewardPoints)} pts`;
-    li.append(main, value);
-    list.append(li);
-  });
+function tasksView(s) {
+  const tasks = s.tasks || [];
+  const rows = tasks.length
+    ? tasks
+        .map(
+          (task) => `
+      <div class="vt-row">
+        <div class="vt-row-main">
+          <b>${esc(task.title)}</b>
+          <span>${esc(task.description || 'One-time reward')} · +${pts(task.rewardPoints)} points</span>
+        </div>
+        ${task.completed
+          ? '<span class="vt-done">✅ Claimed</span>'
+          : `<button class="vt-btn" style="width:auto;padding:10px 14px;font-size:12.5px" data-action="claim" data-code="${esc(task.code)}">Claim</button>`}
+      </div>`,
+        )
+        .join('')
+    : '<div class="vt-empty"><span>🎯</span>New tasks are added regularly. Check back soon.</div>';
+  const open = tasks.filter((task) => !task.completed).length;
+  return `
+  <section class="vt-card">
+    <div class="vt-section-title"><h2>Tasks &amp; rewards</h2><span class="vt-badge">${open} open</span></div>
+    ${rows}
+  </section>
+  <section class="vt-card">
+    <p class="vt-hint">Each task pays Active Points once. Duplicate claims are blocked automatically, so your balance only grows from real activity.</p>
+  </section>`;
 }
 
-function renderAdmin() {
-  const admin = state.data.admin;
-  if (!admin) return;
-  $('admin-id').textContent = `Telegram ID ${state.data.config.adminTelegramId}`;
+function inviteView(s) {
+  const link = s.referrals.link || '';
+  return `
+  <section class="vt-card">
+    <div class="vt-section-title"><h2>Your referral code</h2></div>
+    <div class="vt-code"><span>${esc(s.referrals.code)}</span><button data-action="copy" data-copy="${esc(s.referrals.code)}">Copy</button></div>
+    <div class="vt-grid" style="margin-top:12px">
+      <div class="vt-stat"><b>${pts(s.referrals.count)}</b><span>Referrals</span></div>
+      <div class="vt-stat"><b>${pts(s.referrals.pointsEarned)}</b><span>Points earned</span></div>
+    </div>
+  </section>
+  <section class="vt-card">
+    <div class="vt-section-title"><h2>Invite link</h2></div>
+    <p class="vt-hint" style="word-break:break-all">${esc(link)}</p>
+    <div class="vt-btn-row" style="margin-top:12px">
+      <button class="vt-btn ghost" data-action="copy" data-copy="${esc(link)}">Copy link</button>
+      <button class="vt-btn" data-action="share" data-link="${esc(link)}">Share</button>
+    </div>
+  </section>`;
+}
 
-  const cards = [
-    ['Total users', admin.totalUsers, 'emerald'],
-    ['New today', admin.registrationsToday, ''],
-    ['Tasks completed', admin.tasksCompleted, ''],
-    ['Referrals', admin.totalReferrals, ''],
-    ['Rewards issued', admin.rewardsIssued, 'gold'],
-    ['Points issued', admin.rewardPointsIssued, 'gold'],
-    ['Support messages', admin.supportMessages, ''],
-    ['Open support', admin.openSupportMessages, ''],
-    ['Pending withdrawals', admin.pendingWithdrawals, ''],
-    ['Pending amount', `${fmt(admin.pendingWithdrawalAmount)} A`, 'gold'],
-    ['Total Active', `${fmt(admin.totalActiveBalance)} A`, 'emerald'],
-    ['Total points', fmt(admin.totalPoints), ''],
-  ];
-
-  const grid = $('admin-grid');
-  grid.replaceChildren();
-  cards.forEach(([label, value, tone]) => {
-    const card = document.createElement('div');
-    card.className = `stat-card ${tone}`.trim();
-    const span = document.createElement('span');
-    span.textContent = label;
-    const b = document.createElement('b');
-    b.textContent = typeof value === 'number' ? fmt(value) : String(value);
-    card.append(span, b);
-    grid.append(card);
-  });
-
-  const users = $('admin-users');
-  users.replaceChildren();
-  (admin.recentUsers || []).forEach((row) => {
-    const li = document.createElement('li');
-    const main = document.createElement('div');
-    main.className = 'row-main';
-    const title = document.createElement('span');
-    title.className = 'row-title';
-    title.textContent = row.username ? `@${row.username}` : row.name;
-    const sub = document.createElement('span');
-    sub.className = 'row-sub';
-    sub.textContent = `ID ${row.telegramId} · ${row.referralCode} · ${shortDate(row.joinedAt)}`;
-    main.append(title, sub);
-    const value = document.createElement('span');
-    value.className = 'row-value';
-    value.textContent = `${fmt(row.activeBalance)} A`;
-    li.append(main, value);
-    users.append(li);
-  });
-
-  const support = $('admin-support');
-  support.replaceChildren();
-  if (!(admin.supportItems || []).length) {
-    const li = document.createElement('li');
-    li.className = 'empty';
-    li.textContent = 'No support messages yet.';
-    support.append(li);
-  } else {
-    admin.supportItems.forEach((row) => {
-      const li = document.createElement('li');
-      const main = document.createElement('div');
-      main.className = 'row-main';
-      const title = document.createElement('span');
-      title.className = 'row-title';
-      title.textContent = row.message.length > 60 ? `${row.message.slice(0, 60)}…` : row.message;
-      const sub = document.createElement('span');
-      sub.className = 'row-sub';
-      sub.textContent = `${row.username ? `@${row.username}` : row.name} · ${shortDate(row.createdAt)}`;
-      main.append(title, sub);
-      const value = document.createElement('span');
-      value.className = 'row-value';
-      value.textContent = row.status;
-      li.append(main, value);
-      support.append(li);
-    });
+function walletView(s) {
+  const u = s.user;
+  const options = CHAINS()
+    .map((chain) => `<option value="${esc(chain.id)}"${u.wallet_network === chain.id ? ' selected' : ''}>${esc(chain.label)}</option>`)
+    .join('');
+  if (u.wallet_address) {
+    return `
+    <section class="vt-card">
+      <div class="vt-section-title"><h2>Wallet linked</h2><span class="vt-badge">Read-only</span></div>
+      <div class="vt-row">
+        <div class="vt-row-main">
+          <b>${esc(chainName(u.wallet_network))}</b>
+          <span style="word-break:break-all">${esc(u.wallet_address)}</span>
+        </div>
+      </div>
+      <p class="vt-hint">VoxTrading can send payouts to this address but can never move funds out of it. No key or phrase is ever requested or stored.</p>
+      <div class="vt-btn-row" style="margin-top:12px">
+        <button class="vt-btn" data-view="withdraw">💸 Withdraw</button>
+        <button class="vt-btn ghost" data-action="disconnect">Disconnect</button>
+      </div>
+    </section>
+    <section class="vt-card">
+      <div class="vt-section-title"><h2>Change address</h2></div>
+      <form id="wallet-form">
+        <div class="vt-field">
+          <label for="wallet-network">Network</label>
+          <select class="vt-select" id="wallet-network" name="network">${options}</select>
+        </div>
+        <div class="vt-field">
+          <label for="wallet-address">Public wallet address</label>
+          <input class="vt-input" id="wallet-address" name="address" autocomplete="off" spellcheck="false" placeholder="Paste your public address" />
+        </div>
+        <button class="vt-btn gold" type="submit">Save new address</button>
+      </form>
+    </section>`;
   }
+  return `
+  <section class="vt-card">
+    <div class="vt-section-title"><h2>Import wallet</h2><span class="vt-badge">Public address</span></div>
+    <p class="vt-hint">Pick the chain you want to be paid on, then paste the <b>public address</b> of that wallet. Read-only: VoxTrading can send payouts there, never take funds out.</p>
+    <form id="wallet-form" style="margin-top:12px">
+      <div class="vt-field">
+        <label for="wallet-network">Network</label>
+        <select class="vt-select" id="wallet-network" name="network">${options}</select>
+      </div>
+      <div class="vt-field">
+        <label for="wallet-address">Public wallet address</label>
+        <input class="vt-input" id="wallet-address" name="address" autocomplete="off" spellcheck="false" placeholder="0x… / T… / EQ… / bc1…" />
+      </div>
+      <button class="vt-btn" type="submit">Import wallet</button>
+    </form>
+    <p class="vt-hint warn" style="margin-top:12px">⚠️ Never paste a private key or recovery phrase anywhere — VoxTrading support will never ask for one.</p>
+  </section>`;
+}
 
-  const withdrawals = $('admin-withdrawals');
-  withdrawals.replaceChildren();
-  if (!(admin.withdrawalItems || []).length) {
-    const li = document.createElement('li');
-    li.className = 'empty';
-    li.textContent = 'No withdrawal requests.';
-    withdrawals.append(li);
-  } else {
-    admin.withdrawalItems.forEach((row) => {
-      const li = document.createElement('li');
-      const main = document.createElement('div');
-      main.className = 'row-main';
-      const title = document.createElement('span');
-      title.className = 'row-title';
-      title.textContent = `${fmt(row.amount)} Active · ${row.network}`;
-      const sub = document.createElement('span');
-      sub.className = 'row-sub';
-      sub.textContent = `${row.username ? `@${row.username}` : row.telegramId} · ${row.address.slice(0, 10)}…`;
-      main.append(title, sub);
-      const value = document.createElement('span');
-      value.className = 'row-value';
-      value.textContent = row.status;
-      li.append(main, value);
-      withdrawals.append(li);
-    });
+function withdrawView(s) {
+  const u = s.user;
+  if (!u.wallet_address) {
+    return `
+    <section class="vt-card">
+      <div class="vt-section-title"><h2>Withdraw</h2></div>
+      <div class="vt-empty"><span>💸</span>No wallet is connected yet. Import your wallet first, then you can withdraw to it.</div>
+      <button class="vt-btn" data-action="start-import">✅ Continue — import wallet</button>
+    </section>
+    <section class="vt-card">
+      <div class="vt-section-title"><h2>Why import first?</h2></div>
+      <p class="vt-hint">A payout needs a destination. Importing your <b>public</b> address tells VoxTrading where to send your Active withdrawal — nothing else about your wallet is shared or stored.</p>
+    </section>`;
+  }
+  const options = CHAINS()
+    .map((chain) => `<option value="${esc(chain.id)}"${u.wallet_network === chain.id ? ' selected' : ''}>${esc(chain.label)}</option>`)
+    .join('');
+  const max = Number(u.active_balance || 0);
+  return `
+  <section class="vt-card">
+    <div class="vt-section-title"><h2>Withdraw Active</h2></div>
+    <div class="vt-grid">
+      <div class="vt-stat"><b>${nf(max)}</b><span>Available</span></div>
+      <div class="vt-stat"><b>${pts(MIN())}</b><span>Minimum</span></div>
+    </div>
+    <form id="withdraw-form" style="margin-top:14px">
+      <div class="vt-field">
+        <label for="withdraw-network">Network</label>
+        <select class="vt-select" id="withdraw-network" name="network">${options}</select>
+      </div>
+      <div class="vt-field">
+        <label for="withdraw-address">Payout address</label>
+        <input class="vt-input" id="withdraw-address" name="address" autocomplete="off" spellcheck="false" value="${esc(u.wallet_address)}" />
+      </div>
+      <div class="vt-field">
+        <label for="withdraw-amount">Amount (${esc(s.config.unit)})</label>
+        <input class="vt-input" id="withdraw-amount" name="amount" type="number" inputmode="decimal" min="${MIN()}" step="50" placeholder="${pts(MIN())}" />
+      </div>
+      <button class="vt-btn gold" type="submit">Request withdrawal</button>
+    </form>
+    <p class="vt-hint" style="margin-top:12px">Requests are reviewed before payout. Double-check the network and address — chain transfers cannot be reversed.</p>
+  </section>`;
+}
+
+function profileView(s) {
+  const u = s.user;
+  const name = [u.first_name, u.last_name].filter(Boolean).join(' ') || 'VoxTrading member';
+  return `
+  <section class="vt-card">
+    <div class="vt-section-title"><h2>Profile</h2>${u.is_admin ? '<span class="vt-badge">Admin</span>' : ''}</div>
+    <div class="vt-row"><div class="vt-row-main"><b>${esc(name)}</b><span>${u.username ? `@${esc(u.username)}` : 'No username set'}</span></div></div>
+    <div class="vt-row"><div class="vt-row-main"><b>Telegram ID</b><span>${esc(u.telegram_id)}</span></div></div>
+    <div class="vt-row"><div class="vt-row-main"><b>Referral code</b><span>${esc(u.referral_code)}</span></div><button class="vt-link" data-action="copy" data-copy="${esc(u.referral_code)}">Copy</button></div>
+    <div class="vt-row"><div class="vt-row-main"><b>Member since</b><span>${esc(when(u.created_at))}</span></div></div>
+    <div class="vt-row"><div class="vt-row-main"><b>Status</b><span>${u.is_admin ? 'Administrator' : 'Active'}</span></div></div>
+  </section>
+  <section class="vt-card">
+    <div class="vt-section-title"><h2>Balance</h2></div>
+    <div class="vt-grid">
+      <div class="vt-stat"><b>${nf(u.active_balance)}</b><span>${esc(s.config.unit)}</span></div>
+      <div class="vt-stat"><b>${pts(u.points)}</b><span>Points</span></div>
+    </div>
+  </section>
+  ${s.admin ? '<button class="vt-btn ghost" data-view="admin">🛡 Open admin dashboard</button>' : ''}`;
+}
+
+function activityView(s) {
+  return `
+  <section class="vt-card">
+    <div class="vt-section-title"><h2>Activity history</h2><button class="vt-link" data-view="home">Back</button></div>
+    ${activityList(s.activity, 'No activity yet.')}
+  </section>`;
+}
+
+function adminView(s) {
+  if (!s.admin) {
+    return `<section class="vt-card"><div class="vt-empty"><span>🛡</span>This section is for administrators only.</div></section>`;
+  }
+  const a = s.admin;
+  const stat = (value, label) => `<div class="vt-stat"><b>${pts(value)}</b><span>${esc(label)}</span></div>`;
+  return `
+  <section class="vt-card vt-admin">
+    <div class="vt-section-title"><h2>Admin dashboard</h2><span class="vt-badge">Live</span></div>
+    <div class="vt-grid">
+      ${stat(a.totalUsers, 'Total users')}
+      ${stat(a.registrationsToday, 'Today')}
+      ${stat(a.tasksCompleted, 'Tasks done')}
+      ${stat(a.totalReferrals, 'Referrals')}
+      ${stat(a.rewardsIssued, 'Reward events')}
+      ${stat(a.rewardPointsIssued, 'Points issued')}
+      ${stat(a.supportMessages, 'Support msgs')}
+      ${stat(a.pendingWithdrawals, 'Pending payouts')}
+    </div>
+    <div class="vt-row" style="margin-top:12px">
+      <div class="vt-row-main"><b>${pts(a.pendingWithdrawalAmount)} ${esc(s.config.unit)}</b><span>Awaiting payout</span></div>
+    </div>
+    <div class="vt-row">
+      <div class="vt-row-main"><b>${pts(a.totalActiveBalance)} ${esc(s.config.unit)}</b><span>Held by users</span></div>
+    </div>
+    <button class="vt-btn ghost" data-view="home" style="margin-top:12px">Back to home</button>
+  </section>`;
+}
+
+const VIEWS = {
+  home: homeView,
+  tasks: tasksView,
+  invite: inviteView,
+  wallet: walletView,
+  withdraw: withdrawView,
+  profile: profileView,
+  activity: activityView,
+  admin: adminView,
+};
+
+/* ---------- rendering ---------- */
+
+function syncTabs() {
+  const active = state.view === 'withdraw' ? 'wallet' : state.view === 'activity' ? 'home' : state.view === 'admin' ? 'profile' : state.view;
+  for (const button of el.tabs.querySelectorAll('[data-view]')) {
+    button.classList.toggle('is-active', button.dataset.view === active);
   }
 }
 
 function render() {
-  const { user, activity, summary, config } = state.data;
-
-  $('preview-banner').classList.toggle('hidden', !config.preview);
-
-  // home
-  $('home-name').textContent = user.displayName || 'VoxTrading user';
-  $('home-balance').textContent = fmt(user.activeBalance);
-  $('home-points').textContent = fmt(user.points);
-  $('home-status').textContent = user.status || 'Active';
-  fillList($('home-activity'), (activity || []).slice(0, 4), 'No activity yet — complete a task to begin.');
-  const openTasks = (state.data.tasks || []).filter((t) => !t.completed).length;
-  $('tile-tasks').textContent = openTasks ? `${openTasks} open` : 'All done';
-  $('tile-referrals').textContent = `${fmt(state.data.referrals.count)} friend${state.data.referrals.count === 1 ? '' : 's'}`;
-
-  // balance
-  $('balance-value').textContent = fmt(user.activeBalance);
-  $('balance-active').textContent = fmt(user.activeBalance);
-  $('balance-points').textContent = fmt(user.points);
-  $('balance-task-points').textContent = fmt(summary.taskPoints);
-  $('balance-min').textContent = fmt(config.minWithdrawal);
-  fillList($('balance-activity'), (activity || []).slice(0, 5), 'No movements yet.');
-
-  // tasks / referral / activity
-  renderTasks();
-  renderReferrals();
-  fillList($('activity-list'), activity || [], 'Your history will appear here.');
-
-  // profile
-  const initial = (user.displayName || 'C').trim().charAt(0).toUpperCase();
-  $('profile-avatar').textContent = initial || 'C';
-  $('profile-name').textContent = user.displayName || 'VoxTrading user';
-  $('profile-username').textContent = user.username ? `@${user.username}` : 'No public username';
-  $('profile-status').textContent = user.status || 'Active';
-  $('profile-tgid').textContent = user.telegramId;
-  $('profile-balance').textContent = fmt(user.activeBalance);
-  $('profile-points').textContent = fmt(user.points);
-  $('profile-code').textContent = user.referralCode;
-  $('profile-joined').textContent = shortDate(user.joinedAt);
-  $('profile-wallet').textContent = user.walletAddress
-    ? `${user.walletAddress.slice(0, 6)}…${user.walletAddress.slice(-4)}`
-    : 'Not linked';
-  $('profile-admin').classList.toggle('hidden', !user.isAdmin);
-
-  // withdrawal sheet hint
-  $('withdraw-hint').textContent = `Minimum ${fmt(config.minWithdrawal)} Active. Available ${fmt(user.activeBalance)} Active.`;
-  const amountInput = $('withdraw-amount');
-  amountInput.max = String(user.activeBalance);
-  if (!$('withdraw-address').value && user.walletAddress) $('withdraw-address').value = user.walletAddress;
-
-  if (user.isAdmin) renderAdmin();
+  if (state.error) {
+    el.main.innerHTML = `
+      <section class="vt-card">
+        <div class="vt-empty"><span>📡</span>${esc(state.error)}</div>
+        <button class="vt-btn" data-action="reload">Try again</button>
+      </section>`;
+    return;
+  }
+  if (!state.session) {
+    el.main.innerHTML = `
+      <section class="vt-card vt-loading">
+        <div class="vt-skel vt-skel-lg"></div>
+        <div class="vt-skel"></div>
+        <div class="vt-skel"></div>
+      </section>`;
+    return;
+  }
+  const view = VIEWS[state.view] || homeView;
+  el.main.innerHTML = view(state.session);
+  syncTabs();
+  if (el.banner) el.banner.hidden = !state.session.preview;
 }
 
-/* ---------------- navigation ---------------- */
-
-function showView(name, { push = true } = {}) {
-  if (!state.data && name !== 'home') return;
-  state.view = name;
-  document.querySelectorAll('.view').forEach((section) => {
-    section.hidden = section.id !== `view-${name}`;
-  });
-  document.querySelectorAll('.tab').forEach((tab) => {
-    tab.classList.toggle('active', tab.dataset.tab === name);
-  });
-  $('back-btn').classList.toggle('hidden', TABS.includes(name));
-  if (name === 'admin' && state.data && state.data.admin) renderAdmin();
-  window.scrollTo({ top: 0, behavior: 'smooth' });
-  try { tg && tg.HapticFeedback && tg.HapticFeedback.selectionChanged(); } catch { /* optional */ }
-  if (push) history.replaceState({ view: name }, '', `#${name}`);
+function showView(view) {
+  state.view = VIEWS[view] ? view : 'home';
+  haptic();
+  render();
+  try {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  } catch {
+    // Older WebViews ignore the options object.
+  }
 }
 
-/* ---------------- actions ---------------- */
+async function load() {
+  state.error = null;
+  const session = await api('/api/session');
+  if (!session.ok) {
+    state.error = session.error === 'network'
+      ? 'Cannot reach VoxTrading right now. Check your connection.'
+      : 'Could not load your account. Tap below to retry.';
+    render();
+    return;
+  }
+  state.session = session;
+  render();
+}
+
+/* ---------- actions ---------- */
 
 async function claimTask(code, button) {
   if (state.busy) return;
   state.busy = true;
-  button.disabled = true;
-  try {
-    const result = await api('/api/tasks/claim', { method: 'POST', body: { code } });
-    state.data = result;
-    render();
-    haptic('success');
-    toast(`Task complete — +${fmt(result.awarded)} Active Points`);
-  } catch (error) {
-    if (error.data && error.data.tasks) {
-      state.data = error.data;
-      render();
-    }
-    const map = {
-      already_completed: 'This task is already completed.',
-      requirement_wallet: 'Wallet linking happens in the bot — open it and tap 🔐 Connect Wallet.',
-      requirement_referral: 'Invite at least one friend first.',
-      requirement_profile: 'Complete your Telegram profile first.',
-      task_not_found: 'That task is no longer available.',
-    };
-    haptic('error');
-    toast(map[error.message] || 'Could not claim this task right now.', true);
-    if (error.message === 'requirement_referral') showView('referral');
-  } finally {
-    state.busy = false;
-    button.disabled = false;
+  if (button) button.disabled = true;
+  const result = await api('/api/tasks/claim', { method: 'POST', body: { code } });
+  state.busy = false;
+  if (!result.ok) {
+    toast(errorText(result.error), true);
+    if (button) button.disabled = false;
+    return;
   }
+  state.session = result;
+  toast(`+${pts(result.awarded)} Active Points added ✅`);
+  haptic('medium');
+  render();
 }
 
-async function submitWithdrawal(event) {
-  event.preventDefault();
-  if (state.busy) return;
-  const amount = Number($('withdraw-amount').value);
-  const address = $('withdraw-address').value.trim();
-  state.busy = true;
-  $('withdraw-submit').disabled = true;
-  try {
-    const result = await api('/api/withdrawal', { method: 'POST', body: { amount, address } });
-    state.data = result;
-    closeSheet();
-    $('withdraw-form').reset();
-    render();
-    haptic('success');
-    toast('Withdrawal requested. Our team reviews requests before payout.');
-  } catch (error) {
-    const map = {
-      amount_below_minimum: `Minimum withdrawal is ${fmt(state.data.config.minWithdrawal)} Active.`,
-      insufficient_balance: 'Amount exceeds your Active balance.',
-      amount_invalid: 'Enter a valid amount.',
-      wallet_required: 'Add a payout address or link your wallet first.',
-      address_invalid: 'That payout address is not valid.',
-      looks_like_secret: 'That looks like a private key or recovery phrase — never share those.',
-    };
-    haptic('error');
-    toast(map[error.message] || 'Could not submit that request.', true);
-  } finally {
-    state.busy = false;
-    $('withdraw-submit').disabled = false;
+async function saveWallet(form) {
+  const data = new FormData(form);
+  const address = String(data.get('address') || '').trim();
+  const network = String(data.get('network') || '');
+  if (!address) {
+    toast('Paste your public wallet address.', true);
+    return;
   }
+  const submit = form.querySelector('button[type="submit"]');
+  if (submit) submit.disabled = true;
+  const result = await api('/api/wallet/connect', { method: 'POST', body: { address, network } });
+  if (submit) submit.disabled = false;
+  if (!result.ok) {
+    toast(errorText(result.error, { network, placeholder: result.placeholder }), true);
+    return;
+  }
+  state.session = result;
+  haptic('medium');
+  if (state.afterConnect === 'withdraw') {
+    state.afterConnect = null;
+    state.view = 'withdraw';
+    toast('Wallet imported ✅ — you can withdraw now');
+    render();
+    return;
+  }
+  toast('Wallet imported ✅');
+  render();
 }
 
-function openSheet() {
-  $('withdraw-sheet').classList.remove('hidden');
+async function submitWithdrawal(form) {
+  const data = new FormData(form);
+  const amount = Number(data.get('amount'));
+  const network = String(data.get('network') || '');
+  const address = String(data.get('address') || '').trim();
+  if (!amount || amount <= 0) {
+    toast('Enter the amount you want to withdraw.', true);
+    return;
+  }
+  const submit = form.querySelector('button[type="submit"]');
+  if (submit) submit.disabled = true;
+  const result = await api('/api/withdrawal', { method: 'POST', body: { amount, network, address } });
+  if (submit) submit.disabled = false;
+  if (!result.ok) {
+    toast(errorText(result.error, { network, placeholder: result.placeholder }), true);
+    if (result.error === 'wallet_required') showView('wallet');
+    return;
+  }
+  state.session = result;
+  haptic('heavy');
+  toast('Withdrawal request submitted ✅');
+  showView('home');
 }
 
-function closeSheet() {
-  $('withdraw-sheet').classList.add('hidden');
+async function disconnectWallet() {
+  const result = await api('/api/wallet/disconnect', { method: 'POST', body: {} });
+  if (!result.ok) {
+    toast(errorText(result.error), true);
+    return;
+  }
+  state.session = result;
+  toast('Wallet disconnected');
+  render();
 }
 
 async function copyText(text) {
   try {
     await navigator.clipboard.writeText(text);
-    return true;
+    toast('Copied ✅');
   } catch {
     const area = document.createElement('textarea');
     area.value = text;
-    area.setAttribute('readonly', '');
-    area.style.position = 'fixed';
-    area.style.opacity = '0';
-    document.body.append(area);
+    document.body.appendChild(area);
     area.select();
-    let ok = false;
-    try { ok = document.execCommand('copy'); } catch { ok = false; }
+    try {
+      document.execCommand('copy');
+      toast('Copied ✅');
+    } catch {
+      toast('Copy not supported — long-press to copy.', true);
+    }
     area.remove();
-    return ok;
   }
+  haptic();
 }
 
-async function copyCode() {
-  const code = state.data.referrals.code;
-  const ok = await copyText(code);
-  haptic(ok ? 'success' : 'error');
-  toast(ok ? `Referral code ${code} copied` : 'Could not copy — long-press to select the code.', !ok);
-}
-
-function shareCode() {
-  const { code, link } = state.data.referrals;
-  const text = `Join me on VoxTrading and claim your Active welcome bonus. Use my code ${code}`;
-  const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(text)}`;
+function share(link) {
+  const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent('Join me on VoxTrading and claim your Active welcome bonus.')}`;
   try {
-    if (tg && tg.openTelegramLink) {
+    if (tg && typeof tg.openTelegramLink === 'function') {
       tg.openTelegramLink(shareUrl);
       return;
     }
-  } catch { /* fall through */ }
+  } catch {
+    // Fall through to a normal window.
+  }
   window.open(shareUrl, '_blank', 'noopener');
 }
 
-/* ---------------- boot ---------------- */
+/* ---------- wiring ---------- */
 
-function wireEvents() {
-  document.querySelectorAll('[data-go]').forEach((button) => {
-    button.addEventListener('click', () => showView(button.dataset.go));
-  });
-  document.querySelectorAll('[data-tab]').forEach((tab) => {
-    tab.addEventListener('click', () => showView(tab.dataset.tab));
-  });
-  document.querySelectorAll('[data-close-sheet]').forEach((el) => {
-    el.addEventListener('click', closeSheet);
-  });
-  $('back-btn').addEventListener('click', () => showView('home'));
-  $('withdraw-open').addEventListener('click', openSheet);
-  $('withdraw-form').addEventListener('submit', submitWithdrawal);
-  $('copy-code').addEventListener('click', copyCode);
-  $('share-code').addEventListener('click', shareCode);
-  document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') closeSheet();
+document.addEventListener('click', (event) => {
+  const viewTarget = event.target.closest('[data-view]');
+  if (viewTarget) {
+    event.preventDefault();
+    showView(viewTarget.dataset.view);
+    return;
+  }
+  const actionTarget = event.target.closest('[data-action]');
+  if (!actionTarget) return;
+  const action = actionTarget.dataset.action;
+  if (action === 'claim') claimTask(actionTarget.dataset.code, actionTarget);
+  else if (action === 'copy') copyText(actionTarget.dataset.copy || '');
+  else if (action === 'share') share(actionTarget.dataset.link || '');
+  else if (action === 'disconnect') disconnectWallet();
+  else if (action === 'reload') load();
+  else if (action === 'start-import') {
+    state.afterConnect = 'withdraw';
+    showView('wallet');
+  }
+});
+
+document.addEventListener('submit', (event) => {
+  const form = event.target;
+  if (form.id === 'wallet-form') {
+    event.preventDefault();
+    saveWallet(form);
+  } else if (form.id === 'withdraw-form') {
+    event.preventDefault();
+    submitWithdrawal(form);
+  }
+});
+
+if (el.refresh) {
+  el.refresh.addEventListener('click', () => {
+    haptic();
+    load();
   });
 }
 
-async function boot() {
-  if (tg) {
-    try {
-      tg.ready();
-      tg.expand();
-      tg.setHeaderColor && tg.setHeaderColor('#05070a');
-      tg.setBackgroundColor && tg.setBackgroundColor('#05070a');
-      tg.disableVerticalSwipes && tg.disableVerticalSwipes();
-    } catch { /* older Telegram clients */ }
-  }
-
-  state.initData = readInitData();
-  wireEvents();
-
-  try {
-    const data = await api('/api/session');
-    state.data = data;
-    $('loading').classList.add('hidden');
-    $('views').classList.remove('hidden');
-    if (data.guest) {
-      const banner = $('guest-banner');
-      if (banner) banner.classList.remove('hidden');
-    }
-    render();
-    const fromHash = window.location.hash.replace(/^#/, '');
-    showView(TABS.concat(['referral', 'activity']).includes(fromHash) ? fromHash : 'home', { push: false });
-  } catch (error) {
-    if (error.status === 401 && state.initData && !boot.guestRetry) {
-      // Telegram sign-in could not be verified (for example the bot domain is
-      // not registered in BotFather yet). Fall back to a device-scoped guest
-      // session so the app still opens instead of dead-ending on one screen.
-      boot.guestRetry = true;
-      state.initData = '';
-      $('auth-error').classList.add('hidden');
-      $('loading').classList.remove('hidden');
-      return boot();
-    }
-    $('loading').classList.add('hidden');
-    $('auth-error').classList.remove('hidden');
-    const detail = error.data || {};
-    const reason = detail.error || error.message || 'unknown';
-    if (error.status === 401) {
-      $('auth-error-text').textContent =
-        detail.message || 'VoxTrading verifies every account with Telegram. Open the app from the bot button to continue.';
-    } else {
-      $('auth-error-text').textContent = 'The service is temporarily unavailable. Please reopen the app in a moment.';
-    }
-    const reasonEl = $('auth-error-reason');
-    if (reasonEl) {
-      const fields = detail.diagnostics && detail.diagnostics.fields && detail.diagnostics.fields.length
-        ? ` \u00b7 fields: ${detail.diagnostics.fields.join(', ')}`
-        : '';
-      reasonEl.textContent = `Reason: ${reason}${fields}`;
-    }
-    const retry = $('auth-retry');
-    if (retry) retry.addEventListener('click', () => window.location.reload());
-  }
+if (el.tabs) {
+  el.tabs.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-view]');
+    if (!button) return;
+    state.afterConnect = null;
+    showView(button.dataset.view);
+  });
 }
 
-boot();
+load();
