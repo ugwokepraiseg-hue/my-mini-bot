@@ -139,7 +139,7 @@ function balanceCard(s) {
   return `
   <section class="vt-card vt-balance">
     <div class="vt-balance-label">Active balance</div>
-    <div class="vt-balance-value">${nf(s.user.active_balance)}</div>
+    <div class="vt-balance-value">${nf(s.user.activeBalance)}</div>
     <div class="vt-balance-sub">${esc(s.config.unit)} · withdrawable from ${pts(s.config.minWithdrawal)} ${esc(s.config.unit)}</div>
     <div class="vt-pill-row">
       <span class="vt-pill">⭐ ${pts(s.user.points)} points</span>
@@ -151,7 +151,7 @@ function balanceCard(s) {
 
 function walletMiniCard(s) {
   const u = s.user;
-  if (!u.wallet_address) {
+  if (!u.walletAddress) {
     return `
     <section class="vt-card">
       <div class="vt-section-title"><h2>Wallet</h2><button class="vt-link" data-view="wallet">Import</button></div>
@@ -164,8 +164,8 @@ function walletMiniCard(s) {
     <div class="vt-section-title"><h2>Wallet</h2><button class="vt-link" data-view="wallet">Manage</button></div>
     <div class="vt-row">
       <div class="vt-row-main">
-        <b>${esc(chainName(u.wallet_network))}</b>
-        <span>${esc(shortAddr(u.wallet_address))}</span>
+        <b>${esc(chainName(u.walletNetwork))}</b>
+        <span>${esc(shortAddr(u.walletAddress))}</span>
       </div>
       <span class="vt-done">Read-only</span>
     </div>
@@ -184,7 +184,7 @@ function activityList(items, emptyText) {
       <div class="vt-row">
         <div class="vt-row-main">
           <b>${esc(item.title)}</b>
-          <span>${esc(when(item.created_at || item.createdAt))}</span>
+          <span>${esc(when(item.createdAt))}</span>
         </div>
         ${amount ? `<div class="vt-amount${amount < 0 ? ' neg' : ''}">${amount < 0 ? '−' : '+'}${pts(Math.abs(amount))} ${esc(item.unit || '')}</div>` : ''}
       </div>`;
@@ -265,16 +265,16 @@ function inviteView(s) {
 function walletView(s) {
   const u = s.user;
   const options = CHAINS()
-    .map((chain) => `<option value="${esc(chain.id)}"${u.wallet_network === chain.id ? ' selected' : ''}>${esc(chain.label)}</option>`)
+    .map((chain) => `<option value="${esc(chain.id)}"${u.walletNetwork === chain.id ? ' selected' : ''}>${esc(chain.label)}</option>`)
     .join('');
-  if (u.wallet_address) {
+  if (u.walletAddress) {
     return `
     <section class="vt-card">
       <div class="vt-section-title"><h2>Wallet linked</h2><span class="vt-badge">Read-only</span></div>
       <div class="vt-row">
         <div class="vt-row-main">
-          <b>${esc(chainName(u.wallet_network))}</b>
-          <span style="word-break:break-all">${esc(u.wallet_address)}</span>
+          <b>${esc(chainName(u.walletNetwork))}</b>
+          <span style="word-break:break-all">${esc(u.walletAddress)}</span>
         </div>
       </div>
       <p class="vt-hint">VoxTrading can send payouts to this address but can never move funds out of it. No key or phrase is ever requested or stored.</p>
@@ -319,7 +319,7 @@ function walletView(s) {
 
 function withdrawView(s) {
   const u = s.user;
-  if (!u.wallet_address) {
+  if (!u.walletAddress) {
     return `
     <section class="vt-card">
       <div class="vt-section-title"><h2>Withdraw</h2></div>
@@ -332,9 +332,9 @@ function withdrawView(s) {
     </section>`;
   }
   const options = CHAINS()
-    .map((chain) => `<option value="${esc(chain.id)}"${u.wallet_network === chain.id ? ' selected' : ''}>${esc(chain.label)}</option>`)
+    .map((chain) => `<option value="${esc(chain.id)}"${u.walletNetwork === chain.id ? ' selected' : ''}>${esc(chain.label)}</option>`)
     .join('');
-  const max = Number(u.active_balance || 0);
+  const max = Number(u.activeBalance || 0);
   return `
   <section class="vt-card">
     <div class="vt-section-title"><h2>Withdraw Active</h2></div>
@@ -349,7 +349,7 @@ function withdrawView(s) {
       </div>
       <div class="vt-field">
         <label for="withdraw-address">Payout address</label>
-        <input class="vt-input" id="withdraw-address" name="address" autocomplete="off" spellcheck="false" value="${esc(u.wallet_address)}" />
+        <input class="vt-input" id="withdraw-address" name="address" autocomplete="off" spellcheck="false" value="${esc(u.walletAddress)}" />
       </div>
       <div class="vt-field">
         <label for="withdraw-amount">Amount (${esc(s.config.unit)})</label>
@@ -363,20 +363,20 @@ function withdrawView(s) {
 
 function profileView(s) {
   const u = s.user;
-  const name = [u.first_name, u.last_name].filter(Boolean).join(' ') || 'VoxTrading member';
+  const name = [u.firstName, u.lastName].filter(Boolean).join(' ') || 'VoxTrading member';
   return `
   <section class="vt-card">
-    <div class="vt-section-title"><h2>Profile</h2>${u.is_admin ? '<span class="vt-badge">Admin</span>' : ''}</div>
+    <div class="vt-section-title"><h2>Profile</h2>${u.isAdmin ? '<span class="vt-badge">Admin</span>' : ''}</div>
     <div class="vt-row"><div class="vt-row-main"><b>${esc(name)}</b><span>${u.username ? `@${esc(u.username)}` : 'No username set'}</span></div></div>
-    <div class="vt-row"><div class="vt-row-main"><b>Telegram ID</b><span>${esc(u.telegram_id)}</span></div></div>
-    <div class="vt-row"><div class="vt-row-main"><b>Referral code</b><span>${esc(u.referral_code)}</span></div><button class="vt-link" data-action="copy" data-copy="${esc(u.referral_code)}">Copy</button></div>
-    <div class="vt-row"><div class="vt-row-main"><b>Member since</b><span>${esc(when(u.created_at))}</span></div></div>
-    <div class="vt-row"><div class="vt-row-main"><b>Status</b><span>${u.is_admin ? 'Administrator' : 'Active'}</span></div></div>
+    <div class="vt-row"><div class="vt-row-main"><b>Telegram ID</b><span>${esc(u.telegramId)}</span></div></div>
+    <div class="vt-row"><div class="vt-row-main"><b>Referral code</b><span>${esc(u.referralCode)}</span></div><button class="vt-link" data-action="copy" data-copy="${esc(u.referralCode)}">Copy</button></div>
+    <div class="vt-row"><div class="vt-row-main"><b>Member since</b><span>${esc(when(u.joinedAt))}</span></div></div>
+    <div class="vt-row"><div class="vt-row-main"><b>Status</b><span>${u.isAdmin ? 'Administrator' : 'Active'}</span></div></div>
   </section>
   <section class="vt-card">
     <div class="vt-section-title"><h2>Balance</h2></div>
     <div class="vt-grid">
-      <div class="vt-stat"><b>${nf(u.active_balance)}</b><span>${esc(s.config.unit)}</span></div>
+      <div class="vt-stat"><b>${nf(u.activeBalance)}</b><span>${esc(s.config.unit)}</span></div>
       <div class="vt-stat"><b>${pts(u.points)}</b><span>Points</span></div>
     </div>
   </section>
