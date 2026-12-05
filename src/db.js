@@ -11,6 +11,32 @@ export const db = new DatabaseSync(dbPath);
 db.exec('PRAGMA journal_mode = WAL');
 db.exec('PRAGMA foreign_keys = ON');
 
+// Limit orders and copied traders live in their own tables: a limit order must
+// not touch the balance until its trigger is reached, and copy trading is just a
+// stored preference.
+db.exec(`
+CREATE TABLE IF NOT EXISTS limit_orders (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  side TEXT NOT NULL,
+  symbol TEXT NOT NULL,
+  trigger_price REAL NOT NULL,
+  usd REAL NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open',
+  created_at TEXT NOT NULL,
+  filled_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS copy_trades (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  trader TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active',
+  created_at TEXT NOT NULL,
+  UNIQUE(user_id, trader)
+);
+`);
+
 db.exec(`
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
