@@ -1162,6 +1162,391 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
     await sendMessage(chatId, `✅ <b>Message received</b>\n\nYour message is filed with the ${BRAND} team. We reply here in Telegram.\n\n⚠️ Never send private keys, passwords or recovery phrases — support will never ask for them.`, { reply_markup: navFor(user) });
   }
 
+  // ---- Reference-style trading screens ---------------------------------
+  // The last screen is remembered per chat so the docked ♾️ Refresh button
+  // re-renders whatever the user is currently looking at.
+  const lastScreen = new Map();
+  function noteScreen(chatId, id) {
+    lastScreen.set(chatId, id);
+  }
+
+  async function handleRefreshScreen(chatId, from) {
+    const id = lastScreen.get(chatId);
+    if (id === 'assets') return handleAssets(chatId, from);
+    if (id === 'limit') return handleLimitOrder(chatId, from);
+    if (id === 'sniping') return handleSniping(chatId, from);
+    if (id === 'copy') return handleCopyTrading(chatId, from);
+    if (id === 'signals') return handleSignals(chatId, from);
+    if (id === 'fomo') return handleFomo(chatId, from);
+    return handleHome(chatId, from);
+  }
+
+  // 🏦 Assets is the hub for the account destinations that no longer fit on the
+  // main grid, so the grid can keep the reference layout without losing them.
+  async function handleAssets(chatId, from) {
+    const user = await ensureUser(chatId, from);
+    if (!user) return undefined;
+    noteScreen(chatId, 'assets');
+    const quotes = await getQuotes();
+    const book = portfolio(user.id, quotes);
+    const lines = [
+      '🏦 <b>Your assets</b>',
+      '',
+      `💎 Active balance: <b>${money(user.active_balance)} ${UNIT}</b>`,
+      `📈 Positions: <b>${money(book.totalValue)} USD</b>`,
+    ];
+    if (book.holdings.length) {
+      lines.push('');
+      for (const item of book.holdings) {
+        const sign = item.pnl >= 0 ? '+' : '';
+        lines.push(`${item.emoji} <b>${item.symbol}</b> ${item.qty} · ${money(item.value)} USD (${sign}${money(item.pnl)})`);
+      }
+    } else {
+      lines.push('', 'No open positions yet — tap 💵 Buy to open one.');
+    }
+    await sendMessage(chatId, lines.join('\n'), {
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '💰 Balance', callback_data: 'menu:balance' }, { text: '💸 Withdraw', callback_data: 'menu:withdraw' }],
+          [{ text: '🎯 Tasks', callback_data: 'menu:tasks' }, { text: '🎁 Invite', callback_data: 'menu:invite' }],
+          [{ text: '🔐 Connect Wallet', callback_data: 'menu:connect' }, { text: '👤 Profile', callback_data: 'menu:profile' }],
+          [{ text: '📜 Orders', callback_data: 'menu:orders' }, { text: '💬 Support', callback_data: 'menu:support' }],
+          [{ text: '⚙️ Settings', callback_data: 'menu:settings' }, { text: '🏠 Home', callback_data: 'menu:home' }],
+        ],
+      },
+    });
+    return undefined;
+  }
+
+  // 📌 Limit Order — asset → side → trigger price → size, each step a button.
+  async function handleLimitOrder(chatId, from) {
+    const user = await ensureUser(chatId, from);
+    if (!user) return undefined;
+    noteScreen(chatId, 'limit');
+    const open = listLimitOrders(user.id);
+    const lines = [
+      '📌 <b>Limit orders</b>',
+      '',
+      'Set your price and the desk fills the order the next time the market reaches it.',
+    ];
+    if (open.length) {
+      lines.push('', '<b>Waiting</b>');
+      for (const order of open) {
+        const tag = order.side === 'buy' ? '💵 BUY' : '💸 SELL';
+        lines.push(`#${order.id} ${tag} ${order.symbol} at $${money(order.trigger_price)} · $${money(order.usd)}`);
+      }
+    }
+    lines.push('', 'Pick an asset for a new order:');
+    const rows = [];
+    const assets = listAssets();
+    for (let i = 0; i < assets.length; i += 2) {
+      rows.push(assets.slice(i, i + 2).map((asset) => ({
+        text: `${asset.emoji} ${asset.symbol}`,
+        callback_data: `limit:asset:${asset.symbol}`,
+      })));
+    }
+    if (open.length) rows.push([{ text: '🧹 Cancel open orders', callback_data: 'limit:clear' }]);
+    rows.push([{ text: '🏠 Home', callback_data: 'menu:home' }]);
+    await sendMessage(chatId, lines.join('\n'), { reply_markup: { inline_keyboard: rows } });
+    return undefined;
+  }
+
+  async function handleLimitStep(chatId, queryId, from, data) {
+    const parts = data.split(':');
+    const step = parts[1];
+    if (step === 'clear') {
+      const user = userOrNull(from);
+      const removed = user ? cancelAllLimitOrders(user.id) : 0;
+      await api('answerCallbackQuery', {
+        callback_query_id: queryId,
+        text: removed ? `${removed} order(s) cancelled` : 'No open orders',
+      });
+      return handleLimitOrder(chatId, from);
+    }
+
+    const symbol = parts[2];
+    const asset = getAsset(symbol);
+    if (!asset) {
+      await api('answerCallbackQuery', { callback_query_id: queryId, text: 'Unknown asset' });
+      return undefined;
+    }
+    const quote = (await getQuotes())[symbol];
+    if (!quote || !(quote.usd > 0)) {
+      await api('answerCallbackQuery', { callback_query_id: queryId, text: 'No price right now' });
+      return undefined;
+    }
+
+    if (step === 'asset') {
+      await sendMessage(chatId, [
+        `📌 <b>${asset.emoji} ${asset.name}</b>`,
+        '',
+        `Price now: <b>$${money(quote.usd)}</b>`,
+        '',
+        'Buy the dip, or sell into a rise?',
+      ].join('\n'), {
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: '💵 Buy when it drops', callback_data: `limit:side:${symbol}:buy` }],
+            [{ text: '💸 Sell when it rises', callback_data: `limit:side:${symbol}:sell` }],
+            [{ text: '⬅️ Back', callback_data: 'menu:limit' }],
+          ],
+        },
+      });
+      return undefined;
+    }
+
+    const side = parts[3] === 'sell' ? 'sell' : 'buy';
+    if (step === 'side') {
+      const steps = side === 'buy' ? [-3, -5, -10] : [3, 5, 10];
+      const rows = steps.map((pct) => [{
+        text: `${pct > 0 ? '+' : ''}${pct}% → $${money(quote.usd * (1 + pct / 100))}`,
+        callback_data: `limit:trig:${symbol}:${side}:${pct}`,
+      }]);
+      rows.push([{ text: '⬅️ Back', callback_data: 'menu:limit' }]);
+      await sendMessage(chatId, [
+        `📌 ${asset.emoji} <b>${asset.symbol}</b> · ${side}`,
+        '',
+        `Now $${money(quote.usd)}. Choose the trigger price:`,
+      ].join('\n'), { reply_markup: { inline_keyboard: rows } });
+      return undefined;
+    }
+
+    const pct = Number(parts[4]);
+    if (!Number.isFinite(pct)) {
+      await api('answerCallbackQuery', { callback_query_id: queryId, text: 'Bad trigger' });
+      return undefined;
+    }
+    const trigger = quote.usd * (1 + pct / 100);
+
+    if (step === 'trig') {
+      const rows = [50, 100, 250].map((usd) => [{
+        text: `$${usd}`,
+        callback_data: `limit:amt:${symbol}:${side}:${pct}:${usd}`,
+      }]);
+      rows.push([{ text: '⬅️ Back', callback_data: 'menu:limit' }]);
+      await sendMessage(chatId, [
+        `📌 ${asset.emoji} <b>${asset.symbol}</b> · ${side} at <b>$${money(trigger)}</b>`,
+        '',
+        'How much should the order use?',
+      ].join('\n'), { reply_markup: { inline_keyboard: rows } });
+      return undefined;
+    }
+
+    if (step === 'amt') {
+      const usd = Number(parts[5]);
+      const user = await ensureUser(chatId, from);
+      if (!user) return undefined;
+      const result = placeLimitOrder(user, { symbol, side, trigger, usd });
+      if (!result.ok) {
+        const reason = {
+          insufficient_balance: `A $${money(usd)} buy order needs that much Active available. You have ${money(user.active_balance)}.`,
+          insufficient_holding: `You do not hold ${symbol} yet, so you cannot queue a sell order for it.`,
+          amount_too_small: `The smallest order is $${MIN_TRADE_USD}.`,
+        }[result.error] || 'That order could not be placed.';
+        await api('answerCallbackQuery', { callback_query_id: queryId, text: 'Order not placed' });
+        await sendMessage(chatId, `⚠️ ${reason}`, {
+          reply_markup: { inline_keyboard: [[{ text: '📌 Limit orders', callback_data: 'menu:limit' }]] },
+        });
+        return undefined;
+      }
+      await api('answerCallbackQuery', { callback_query_id: queryId, text: 'Limit order placed' });
+      await sendMessage(chatId, [
+        '✅ <b>Limit order placed</b>',
+        '',
+        `#${result.id} ${side === 'buy' ? '💵 BUY' : '💸 SELL'} <b>${symbol}</b>`,
+        `Trigger: <b>$${money(trigger)}</b> (now $${money(quote.usd)})`,
+        `Amount: <b>$${money(usd)}</b>`,
+        '',
+        'Nothing leaves your balance until the trigger is reached.',
+      ].join('\n'), {
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: '📌 Limit orders', callback_data: 'menu:limit' }, { text: '🏠 Home', callback_data: 'menu:home' }],
+          ],
+        },
+      });
+      return undefined;
+    }
+
+    await api('answerCallbackQuery', { callback_query_id: queryId });
+    return undefined;
+  }
+
+  // 💸 Sniping — one-tap $50 market buys on the hardest movers.
+  async function handleSniping(chatId, from) {
+    const user = await ensureUser(chatId, from);
+    if (!user) return undefined;
+    noteScreen(chatId, 'sniping');
+    const quotes = await getQuotes({ force: true });
+    const movers = listAssets()
+      .map((asset) => ({ ...asset, quote: quotes[asset.symbol] }))
+      .sort((a, b) => Math.abs(b.quote?.change24h ?? 0) - Math.abs(a.quote?.change24h ?? 0))
+      .slice(0, 6);
+    const lines = ['💸 <b>Sniping</b>', '', 'One tap buys $50 at market. Assets are ordered by how hard they are moving.'];
+    const rows = movers.map((mover) => {
+      const change = mover.quote?.change24h;
+      const move = Number.isFinite(change) ? ` · ${change >= 0 ? '+' : ''}${change.toFixed(2)}%` : '';
+      return [{
+        text: `⚡ $50 ${mover.symbol} @ $${money(mover.quote?.usd ?? 0)}${move}`,
+        callback_data: `snipe:${mover.symbol}`,
+      }];
+    });
+    rows.push([{ text: '🏠 Home', callback_data: 'menu:home' }]);
+    await sendMessage(chatId, lines.join('\n'), { reply_markup: { inline_keyboard: rows } });
+    return undefined;
+  }
+
+  async function handleSnipe(chatId, queryId, from, symbol) {
+    const user = await ensureUser(chatId, from);
+    const asset = getAsset(symbol);
+    if (!user || !asset) {
+      await api('answerCallbackQuery', { callback_query_id: queryId, text: 'Unavailable' });
+      return undefined;
+    }
+    const quote = (await getQuotes())[symbol];
+    const result = buy(user, symbol, 50, quote);
+    if (!result.ok) {
+      const reason = result.error === 'insufficient_balance'
+        ? `A $50 snipe needs $50 Active. Your balance is ${money(user.active_balance)}.`
+        : `Could not fill that buy (${String(result.error).replace(/_/g, ' ')}).`;
+      await api('answerCallbackQuery', { callback_query_id: queryId, text: 'Not filled' });
+      await sendMessage(chatId, `⚠️ ${reason}`, {
+        reply_markup: { inline_keyboard: [[{ text: '💸 Sniping', callback_data: 'menu:sniping' }]] },
+      });
+      return undefined;
+    }
+    await api('answerCallbackQuery', { callback_query_id: queryId, text: `Bought ${symbol}` });
+    await sendMessage(chatId, [
+      '⚡ <b>Snipe filled</b>',
+      '',
+      `Bought <b>${result.qty} ${symbol}</b> for $${money(result.usd)} at $${money(result.price)}.`,
+      `Balance left: <b>${money(user.active_balance - result.usd)} ${UNIT}</b>`,
+    ].join('\n'), {
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '🏦 Assets', callback_data: 'menu:assets' }, { text: '💸 Sniping', callback_data: 'menu:sniping' }],
+          [{ text: '🏠 Home', callback_data: 'menu:home' }],
+        ],
+      },
+    });
+    return undefined;
+  }
+
+  // 🚚 Copy Trading — the same list is reachable from the docked Copy A Trader.
+  const TRADERS = [
+    { id: 'lea', name: 'Apex Léa', handle: '@apex_lea', win: 78, roi: 41.2 },
+    { id: 'kai', name: 'Kai Volt', handle: '@kaivolt', win: 71, roi: 28.6 },
+    { id: 'mira', name: 'Mira Chain', handle: '@mirachain', win: 66, roi: 19.4 },
+  ];
+
+  async function handleCopyTrading(chatId, from) {
+    const user = await ensureUser(chatId, from);
+    if (!user) return undefined;
+    noteScreen(chatId, 'copy');
+    const following = listCopiedTraders(user.id);
+    const names = following.map((row) => TRADERS.find((t) => t.id === row.trader)?.name ?? row.trader);
+    const lines = [
+      '🚚 <b>Copy trading</b>',
+      '',
+      names.length ? `Copying: <b>${names.join(', ')}</b>` : 'You are not copying anyone yet.',
+      '',
+      '<b>Traders</b>',
+    ];
+    for (const trader of TRADERS) {
+      lines.push(`${trader.name} ${trader.handle} — ${trader.win}% win · ${trader.roi}% ROI`);
+    }
+    const rows = TRADERS.map((trader) => {
+      const copied = following.some((row) => row.trader === trader.id);
+      return [{
+        text: copied ? `✅ Stop copying ${trader.name}` : `Copy ${trader.name}`,
+        callback_data: `copy:${copied ? 'stop' : 'start'}:${trader.id}`,
+      }];
+    });
+    rows.push([{ text: '🏠 Home', callback_data: 'menu:home' }]);
+    await sendMessage(chatId, lines.join('\n'), { reply_markup: { inline_keyboard: rows } });
+    return undefined;
+  }
+
+  async function handleCopyAction(chatId, queryId, from, data) {
+    const [, action, traderId] = data.split(':');
+    const user = await ensureUser(chatId, from);
+    const trader = TRADERS.find((item) => item.id === traderId);
+    if (!user || !trader) {
+      await api('answerCallbackQuery', { callback_query_id: queryId, text: 'Unavailable' });
+      return undefined;
+    }
+    if (action === 'start') {
+      copyTrader(user.id, trader.id);
+      await api('answerCallbackQuery', { callback_query_id: queryId, text: `Copying ${trader.name}` });
+    } else {
+      stopCopyingTrader(user.id, trader.id);
+      await api('answerCallbackQuery', { callback_query_id: queryId, text: `Stopped ${trader.name}` });
+    }
+    return handleCopyTrading(chatId, from);
+  }
+
+  // 📊 Signals — verdicts come from the live 24h change, never invented.
+  async function handleSignals(chatId, from) {
+    const user = await ensureUser(chatId, from);
+    if (!user) return undefined;
+    noteScreen(chatId, 'signals');
+    const quotes = await getQuotes({ force: true });
+    const rows = computeSignals(quotes);
+    const lines = ['📊 <b>Signals</b>', '', 'Built from each asset\'s live 24h move.'];
+    for (const row of rows) {
+      const mark = row.verdict === 'buy' ? '🟢' : row.verdict === 'sell' ? '🔴' : '⚪️';
+      const change = row.change24h == null ? 'no 24h data' : `${row.change24h >= 0 ? '+' : ''}${row.change24h.toFixed(2)}%`;
+      lines.push(`${mark} <b>${row.symbol}</b> $${money(row.price)} · ${change}`);
+    }
+    await sendMessage(chatId, lines.join('\n'), {
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '💵 Buy', callback_data: 'menu:buy' }, { text: '📊 Refresh', callback_data: 'menu:signals' }],
+          [{ text: '🏠 Home', callback_data: 'menu:home' }],
+        ],
+      },
+    });
+    return undefined;
+  }
+
+  // 🔥 FOMO Signal — the single strongest mover, with an honest disclaimer.
+  async function handleFomo(chatId, from) {
+    const user = await ensureUser(chatId, from);
+    if (!user) return undefined;
+    noteScreen(chatId, 'fomo');
+    const quotes = await getQuotes({ force: true });
+    const ranked = computeSignals(quotes)
+      .filter((row) => row.change24h != null)
+      .sort((a, b) => b.change24h - a.change24h);
+    const top = ranked[0];
+    if (!top) {
+      await sendMessage(chatId, '🔥 <b>FOMO signal</b>\n\nNo live 24h data right now, so there is no honest signal to show. Try again in a minute.', {
+        reply_markup: {
+          inline_keyboard: [[{ text: '🔥 Retry', callback_data: 'menu:fomo' }], [{ text: '🏠 Home', callback_data: 'menu:home' }]],
+        },
+      });
+      return undefined;
+    }
+    await sendMessage(chatId, [
+      '🔥 <b>FOMO signal</b>',
+      '',
+      `Leader right now: <b>${top.symbol}</b>`,
+      `Price: <b>$${money(top.price)}</b>`,
+      `24h: <b>${top.change24h >= 0 ? '+' : ''}${top.change24h.toFixed(2)}%</b>`,
+      '',
+      'Momentum is not a promise — size it like you can lose it.',
+    ].join('\n'), {
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: `⚡ Buy $50 ${top.symbol}`, callback_data: `snipe:${top.symbol}` }],
+          [{ text: '📊 All signals', callback_data: 'menu:signals' }],
+          [{ text: '🏠 Home', callback_data: 'menu:home' }],
+        ],
+      },
+    });
+    return undefined;
+  }
+
   async function handleCallback(query) {
     const chatId = query.message?.chat?.id;
     const data = query.data || '';
@@ -1172,7 +1557,16 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
     if (data === 'withdraw:amount') return handleAmountPrompt(chatId, query.id, from);
     if (data.startsWith('task:claim:')) return handleClaimTask(chatId, query.id, from, data.slice('task:claim:'.length));
     if (data === 'menu:home') return handleHome(chatId, from);
-    if (data === 'menu:refresh') return handleHome(chatId, from);
+    if (data === 'menu:refresh') return handleRefreshScreen(chatId, from);
+    if (data === 'menu:assets') return handleAssets(chatId, from);
+    if (data === 'menu:limit') return handleLimitOrder(chatId, from);
+    if (data === 'menu:sniping') return handleSniping(chatId, from);
+    if (data === 'menu:copy') return handleCopyTrading(chatId, from);
+    if (data === 'menu:signals') return handleSignals(chatId, from);
+    if (data === 'menu:fomo') return handleFomo(chatId, from);
+    if (data.startsWith('limit:')) return handleLimitStep(chatId, query.id, from, data);
+    if (data.startsWith('snipe:')) return handleSnipe(chatId, query.id, from, data.slice('snipe:'.length));
+    if (data.startsWith('copy:')) return handleCopyAction(chatId, query.id, from, data);
     if (data === 'menu:balance') return handleBalance(chatId, from);
     if (data === 'menu:deposit') return handleDeposit(chatId, from);
     if (data === 'menu:tasks') return handleTasks(chatId, from);
