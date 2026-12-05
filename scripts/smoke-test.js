@@ -206,6 +206,19 @@ try {
   console.log('\n[9] auth rejection without a valid Telegram signature');
   const guarded = await fetch(`${BASE}/api/session`, { headers: { 'x-telegram-init-data': 'auth_date=1&hash=deadbeef' } });
   check('server runs in preview mode without BOT_TOKEN', guarded.status === 200 || guarded.status === 401, `status ${guarded.status}`);
+
+  // Regression: the client generates guest ids as `g_<random>`, which contain an
+  // underscore. A pattern that rejected `_` returned 401 for every browser
+  // session outside Telegram, so the home view and promo ad never rendered.
+  console.log('\n[10] guest device ids match the client format');
+  const guestKey = `g_${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+  const guestRes = await fetch(`${BASE}/api/session`, { headers: { 'x-voxtrading-guest': guestKey } });
+  const guestBody = await guestRes.json().catch(() => ({}));
+  check('underscore guest id is accepted', guestRes.status === 200, `status ${guestRes.status}`);
+  check('guest session is not preview', guestBody.data?.preview === false, String(guestBody.data?.preview));
+  check('guest account is namespaced', String(guestBody.data?.user?.telegramId || '').startsWith('guest:'), String(guestBody.data?.user?.telegramId));
+  const shortGuest = await fetch(`${BASE}/api/session`, { headers: { 'x-voxtrading-guest': 'g_1' } });
+  check('too-short guest id is rejected', shortGuest.status !== 200, `status ${shortGuest.status}`);
 } catch (error) {
   failures.push(`unexpected error: ${error.message}`);
   console.error(error);
