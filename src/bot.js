@@ -33,6 +33,8 @@ const BRAND = 'VoxTrading';
 // Inline button sets. Each reply carries its own row, so the buttons that matter
 // for that reply sit directly under it.
 const NAV = [
+  // Contextual row above the destinations, like the reference bot's Back/Refresh.
+  [{ text: '⬅️ Back', callback_data: 'menu:home' }, { text: '♾️ Refresh', callback_data: 'menu:refresh' }],
   [{ text: '🏠 Home', callback_data: 'menu:home' }, { text: '💰 Balance', callback_data: 'menu:balance' }],
   [{ text: '🎯 Tasks', callback_data: 'menu:tasks' }, { text: '🎁 Invite', callback_data: 'menu:invite' }],
   [{ text: '💸 Withdraw', callback_data: 'menu:withdraw' }, { text: '🔐 Connect Wallet', callback_data: 'menu:connect' }],
@@ -40,6 +42,33 @@ const NAV = [
 ];
 
 const ADMIN_NAV = [...NAV, [{ text: '🛡 Admin', callback_data: 'menu:admin' }]];
+
+// The docked grid under the chat: four rows of two, the same shape as the
+// reference bot, but carrying this bot's own destinations.
+const REPLY_ROWS = [
+  ['💰 Balance', '🎯 Tasks'],
+  ['🎁 Invite', '💸 Withdraw'],
+  ['🔐 Connect Wallet', '👤 Profile'],
+  ['💬 Support', '🏠 Home'],
+];
+
+const ADMIN_KEY = '🛡 Admin';
+
+// Shown by Telegram on the bot's profile before START is pressed.
+const PROFILE_DESCRIPTION = [
+  `👑 Welcome to ${BRAND}`,
+  'Your premium trading rewards account, right here in this chat.',
+  '',
+  '💰 Active balance credited the moment you start',
+  '🎯 Tasks that pay Active Points',
+  '🤝 Referrals with your own invite code',
+  '💸 Withdrawals to 11 chains — TRON, Ethereum, BNB Chain, Polygon, Arbitrum, Base, Optimism, Avalanche, TON, Solana and Bitcoin',
+  '🔐 Read-only wallet linking — your keys never leave your wallet',
+  '',
+  'Tap START to open your account.',
+].join('\n');
+
+const PROFILE_SHORT_DESCRIPTION = 'VoxTrading — Active rewards in chat. Balance, tasks, referrals and withdrawals to 11 chains.';
 
 const WELCOME_TEXT = [
   `👑 <b>Welcome to ${BRAND}</b>`,
@@ -160,6 +189,28 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
 
   const navFor = (user) => ({ inline_keyboard: isAdminRecord(user) ? ADMIN_NAV : NAV });
 
+  // Docked 2-column keyboard. It stays on screen after /start, so every main
+  // destination is one tap away without scrolling back to an old message.
+  function replyKeyboard(user, from) {
+    const rows = REPLY_ROWS.map((row) => row.map((text) => ({ text })));
+    if (isAdminRecord(user) || isConfiguredAdmin(from)) rows.push([{ text: ADMIN_KEY }]);
+    return { keyboard: rows, resize_keyboard: true, is_persistent: true };
+  }
+
+  // A docked tap arrives as plain text, so each label is routed to exactly the
+  // handler its inline button already uses.
+  const REPLY_ACTIONS = {
+    [ADMIN_KEY]: handleAdmin,
+    '🏠 Home': handleHome,
+    '💰 Balance': handleBalance,
+    '🎯 Tasks': handleTasks,
+    '🎁 Invite': handleInvite,
+    '💸 Withdraw': handleWithdraw,
+    '🔐 Connect Wallet': handleConnectWallet,
+    '👤 Profile': handleProfile,
+    '💬 Support': handleSupport,
+  };
+
   async function sendPromo(chatId) {
     // Short brand ad, sent once on activation. A failed upload must never block
     // the welcome message or anything else.
@@ -222,7 +273,7 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
       'Active is your reward balance: it becomes withdrawable once you meet the activity requirement, and payout requests are reviewed before they are sent to your connected wallet.',
     );
 
-    await sendMessage(chatId, lines.join('\n'), { reply_markup: navFor(user) });
+    await sendMessage(chatId, lines.join('\n'), { reply_markup: replyKeyboard(user, message.from) });
     if (result.isNew) await sendPromo(chatId);
   }
 
@@ -833,6 +884,13 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
       return;
     }
 
+    const replyAction = REPLY_ACTIONS[text];
+    if (replyAction) {
+      await forwardToAdmin(from, text, 'menu');
+      await replyAction(chatId, from);
+      return;
+    }
+
     const handled = await routeMenu(chatId, from, text);
     if (handled) {
       await forwardToAdmin(from, text, 'menu');
@@ -870,6 +928,7 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
     if (data === 'withdraw:amount') return handleAmountPrompt(chatId, query.id, from);
     if (data.startsWith('task:claim:')) return handleClaimTask(chatId, query.id, from, data.slice('task:claim:'.length));
     if (data === 'menu:home') return handleHome(chatId, from);
+    if (data === 'menu:refresh') return handleHome(chatId, from);
     if (data === 'menu:balance') return handleBalance(chatId, from);
     if (data === 'menu:deposit') return handleDeposit(chatId, from);
     if (data === 'menu:tasks') return handleTasks(chatId, from);
@@ -926,6 +985,9 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
         kvSet('bot_username', botUsername);
         log(`[bot] token accepted by Telegram as @${botUsername}`);
         await api('setMyCommands', { commands });
+        // The write-up Telegram shows on the profile before START is pressed.
+        await api('setMyDescription', { description: PROFILE_DESCRIPTION });
+        await api('setMyShortDescription', { short_description: PROFILE_SHORT_DESCRIPTION });
         // A commands menu button keeps this bot chat-only: tapping it lists
         // commands instead of opening any web view.
         await api('setChatMenuButton', { menu_button: { type: 'commands' } });
