@@ -1,8 +1,8 @@
 {
   "name": "voxtrading",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
-  "description": "VoxTrading — Telegram bot and Mini App",
+  "description": "VoxTrading — a chat-only Telegram bot (no Mini App)",
   "type": "module",
   "main": "server.js",
   "engines": {
@@ -11,7 +11,6 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node server.js",
-    "test": "node scripts/smoke-test.js",
-    "test:node26": "npx -y node@26 scripts/smoke-test.js"
+    "test": "node scripts/bot-test.js"
   }
 }
