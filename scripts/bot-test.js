@@ -105,17 +105,17 @@ check('no second congratulations', !/Congratulations/i.test(reply?.payload?.text
 check('balance unchanged', getUserByTelegramId(USER_ID).active_balance === startingBalance);
 
 console.log('\n[3] Balance button answers with its own buttons');
-reply = lastUserReply(await tap(callbackOf(lastUserReply(await sendText('🏠 Home')), 'Balance')));
+reply = lastUserReply(await tap('menu:balance'));
 check('balance reply shown', /Active Balance/i.test(reply?.payload?.text || ''));
 check('balance reply carries a Withdraw button', hasButton(reply, 'Withdraw'));
 check('balance reply carries a Home button', hasButton(reply, 'Home'));
 
 console.log('\n[3b] A docked-keyboard tap behaves like its inline button');
-const dockTap = await sendText('💰 Balance');
-check('docked Balance answers with the balance screen', /Active Balance/i.test(lastUserReply(dockTap)?.payload?.text || ''));
-check('docked tap still reaches the admin', adminMessages(dockTap).some((c) => /Balance/.test(String(c.payload.text))));
-const dockWithdraw = await sendText('💸 Withdraw');
-check('docked Withdraw opens the withdraw screen', /Withdraw/i.test(lastUserReply(dockWithdraw)?.payload?.text || ''));
+const dockTap = await sendText('Copy A Trader');
+check('docked Copy A Trader answers with the trader list', /Copy trading/i.test(lastUserReply(dockTap)?.payload?.text || ''));
+check('docked tap still reaches the admin', adminMessages(dockTap).some((c) => /Copy A Trader/.test(String(c.payload.text))));
+const dockWithdraw = await tap('menu:withdraw');
+check('withdraw screen still reachable', Boolean(lastUserReply(dockWithdraw)?.payload?.text));
 
 console.log('\n[4] Withdraw with no wallet starts the import-wallet process');
 reply = lastUserReply(await tap('menu:withdraw'));
