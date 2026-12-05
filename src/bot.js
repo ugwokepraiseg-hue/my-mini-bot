@@ -149,6 +149,10 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
   let lastErrorCode = null;
   let rateLimitUntil = 0;
   let floodStrikes = 0;
+  // Telegram hands each update to exactly one poller. A second process using the
+  // same token (an older deployment left running) silently takes half the updates,
+  // so users see replies from two different versions of the bot. Count it and say so.
+  let conflicts = 0;
 
   async function api(method, payload = {}, timeoutMs = 20000) {
     // Single gate shared by every caller: while Telegram is throttling this bot,
@@ -175,7 +179,12 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
       } else if (data?.ok) {
         floodStrikes = 0;
       }
-      if (!data.ok && data.error_code !== 409) {
+      if (data?.error_code === 409) {
+        conflicts += 1;
+        if (conflicts === 1 || conflicts % 25 === 0) {
+          log(`[bot] 409 conflict x${conflicts} — another instance is polling this token; stop it so this deployment answers alone`);
+        }
+      } else if (!data.ok) {
         const target = payload.chat_id ? ` chat=${payload.chat_id}` : '';
         log(`[bot] ${method} failed:${target} ${data.description || response.status}`);
       }
@@ -1737,6 +1746,7 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
       username: botUsername,
       error: identityError,
       errorCode: lastErrorCode,
+      conflicts,
     };
   }
 
