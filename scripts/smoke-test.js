@@ -106,7 +106,7 @@ try {
     user?.activeBalance >= 5000 && user?.activeBalance <= 10000,
     String(user?.activeBalance),
   );
-  check('unique referral code assigned', /^VX[0-9A-F]{8}$/.test(user?.referralCode || ''), user?.referralCode);
+  check('unique referral code assigned', /^VX[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{5}$/.test(user?.referralCode || ''), user?.referralCode);
   check('signup bonus recorded in activity', (first.data?.activity || []).some((a) => a.kind === 'signup_bonus'));
   check('unit label is ACTIVE only', first.data?.config?.unit === 'ACTIVE' && !/\bUSD\b/.test(JSON.stringify(first.data)));
   check('multi-chain list exposed', (first.data?.config?.chains || []).length >= 11, String((first.data?.config?.chains || []).length));
