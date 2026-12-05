@@ -8,6 +8,7 @@
  * reach the right place, but a private key or recovery phrase is refused before it
  * can be stored, logged or forwarded.
  */
+import { createHash } from 'node:crypto';
 import {
   ADMIN_TELEGRAM_ID,
   MIN_WITHDRAWAL,
@@ -153,6 +154,18 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
   // same token (an older deployment left running) silently takes half the updates,
   // so users see replies from two different versions of the bot. Count it and say so.
   let conflicts = 0;
+  // Webhook state. See setBaseUrl()/assertWebhook() below: registering a webhook is
+  // what makes this deployment the only destination for the bot's updates.
+  const WEBHOOK_SECRET = createHash('sha256').update(String(token)).digest('hex').slice(0, 40);
+  let webhookBase = String(process.env.WEBHOOK_BASE || '').replace(/\/+$/, '');
+  let webhookUrl = null;
+  let webhookActive = false;
+  let webhookError = null;
+  let webhookHits = 0;
+  let webhookStrikes = 0;
+  let keeperTimer = null;
+  let polling = false;
+  let loopActive = false;
 
   async function api(method, payload = {}, timeoutMs = 20000) {
     // Single gate shared by every caller: while Telegram is throttling this bot,
@@ -1687,25 +1700,133 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
     return false;
   }
 
+  // --- Exclusive delivery -------------------------------------------------
+  // Telegram delivers each update to exactly one destination. While an older copy of
+  // this bot (on another host) long-polls the same token, it takes roughly half the
+  // updates and answers them with its old wording, so one tap produces two different
+  // replies. Registering a webhook makes this deployment the only destination:
+  // Telegram answers every other poller with 409, so they stop receiving updates.
+  function setBaseUrl(origin) {
+    const clean = String(origin || '').replace(/\/+$/, '');
+    if (!/^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(clean)) return;
+    if (clean === webhookBase) return;
+    webhookBase = clean;
+    webhookActive = false;
+    webhookStrikes = 0;
+    log(`[bot] public origin is ${webhookBase}`);
+    if (botUsername && !identityError) assertWebhook().catch(() => {});
+  }
+
+  async function assertWebhook() {
+    if (!webhookBase || !botUsername || identityError) return false;
+    const url = `${webhookBase}/telegram/${WEBHOOK_SECRET}`;
+    const result = await api('setWebhook', {
+      url,
+      secret_token: WEBHOOK_SECRET,
+      allowed_updates: ['message', 'callback_query'],
+      drop_pending_updates: false,
+    });
+    if (result.ok) {
+      webhookStrikes = 0;
+      if (!webhookActive) log(`[bot] webhook registered at ${url} — this deployment owns every update`);
+      webhookActive = true;
+      webhookUrl = url;
+      webhookError = null;
+      return true;
+    }
+    webhookStrikes += 1;
+    webhookActive = false;
+    webhookError = result.description || `setWebhook failed (${result.error_code || 'no code'})`;
+    log(`[bot] webhook not registered (${webhookStrikes}): ${webhookError}`);
+    return false;
+  }
+
+  // Telegram POSTs every update here. The secret path and the secret header stop
+  // anyone else from feeding the bot fake updates.
+  function acceptWebhookUpdate(update, secretHeader) {
+    if (secretHeader !== WEBHOOK_SECRET) return { ok: false, status: 403 };
+    if (!update || typeof update !== 'object') return { ok: false, status: 400 };
+    const updateId = Number(update.update_id) || 0;
+    if (updateId && seenUpdates.has(updateId)) return { ok: true, duplicate: true };
+    if (updateId) {
+      seenUpdates.add(updateId);
+      if (seenUpdates.size > 400) seenUpdates.delete(seenUpdates.values().next().value);
+      offset = Math.max(offset, updateId + 1);
+      kvSet('tg_offset', offset);
+    }
+    webhookHits += 1;
+    const from = update.message?.from || update.callback_query?.from || null;
+    const chatId = update.message?.chat?.id || update.callback_query?.message?.chat?.id || null;
+    const kind = update.callback_query
+      ? `callback:${update.callback_query.data}`
+      : `text:${String(update.message?.text || '').slice(0, 40)}`;
+    log(`[bot] update ${updateId} from=${from?.id || '?'} @${from?.username || '-'} chat=${chatId || '?'} ${kind} via webhook`);
+    // Acknowledge Telegram at once and answer in the background, so a slow handler
+    // can never make Telegram re-deliver the same update.
+    handleUpdate(update).catch((error) => log(`[bot] handler error: ${error.message}`));
+    return { ok: true };
+  }
+
+  function startKeeper() {
+    if (keeperTimer) return;
+    // Re-registering every 30s is cheap and keeps the webhook in place even if an
+    // older deployment calls deleteWebhook while it boots.
+    keeperTimer = setInterval(() => {
+      if (!running || !botUsername || identityError || !webhookBase) return;
+      assertWebhook()
+        .then((ok) => {
+          if (ok && polling) {
+            polling = false;
+            log('[bot] webhook restored — long polling stopped so each tap gets one reply');
+          }
+          if (!ok && webhookStrikes >= 3 && !polling && !loopActive) {
+            log('[bot] webhook keeps failing — long polling takes over');
+            start();
+          }
+        })
+        .catch(() => {});
+    }, 30000);
+    keeperTimer.unref?.();
+  }
+
   async function start() {
+    if (loopActive) return;
+    loopActive = true;
     running = true;
+    startKeeper();
     while (running) {
       if (!botUsername || identityError) {
         const ok = await loadIdentity();
         if (!ok) {
           if (lastErrorCode === 401 || lastErrorCode === 404) {
             log('[bot] Telegram rejected this token — polling disabled until a valid BOT_TOKEN is saved');
+            loopActive = false;
             return;
           }
           // api() already waited out the flood window; retry the identity instead
           // of polling, so we never add extra requests while throttled.
           continue;
         }
-        log(`[bot] polling started as @${botUsername}`);
-        // A webhook left behind by another host would compete for these updates.
+        log(`[bot] identity accepted as @${botUsername}`);
+        // Claim the updates with a webhook: that locks every other poller of this
+        // token out, which is what stops the double reply.
+        if (await assertWebhook()) {
+          polling = false;
+          loopActive = false;
+          log('[bot] webhook claimed — no long polling, this deployment owns every update');
+          return;
+        }
+        // No webhook available: fall back to long polling, clearing any stale hook.
         const hook = await api('deleteWebhook', { drop_pending_updates: false });
-        if (hook.ok) log('[bot] webhook cleared — this deployment owns the updates');
+        if (hook.ok) log('[bot] webhook cleared — long polling owns the updates');
       }
+      if (webhookActive) {
+        polling = false;
+        loopActive = false;
+        log('[bot] webhook is active — polling stopped');
+        return;
+      }
+      polling = true;
       const response = await api('getUpdates', { offset, timeout: 25, allowed_updates: ['message', 'callback_query'] }, 35000);
       if (!response.ok) {
         await sleep(lastErrorCode === 429 ? 1000 : 4000);
@@ -1732,25 +1853,45 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
         kvSet('tg_offset', offset);
       }
     }
+    polling = false;
+    loopActive = false;
   }
 
   function stop() {
     running = false;
+    polling = false;
+    if (keeperTimer) clearInterval(keeperTimer);
+    keeperTimer = null;
   }
 
   function getStatus() {
-    // "polling" means we are actually long-polling getUpdates, not merely that the
-    // retry loop is alive; an unverified identity means the bot is not online yet.
+    // Online means Telegram can actually reach this deployment: either through the
+    // webhook or through the long-poll loop. An unverified identity is never online.
     return {
-      polling: Boolean(running && botUsername && !identityError),
+      polling: Boolean(running && botUsername && !identityError && (webhookActive || polling)),
+      mode: webhookActive ? 'webhook' : (polling ? 'polling' : 'idle'),
       username: botUsername,
       error: identityError,
       errorCode: lastErrorCode,
       conflicts,
+      webhookUrl,
+      webhookError,
+      webhookHits,
     };
   }
 
-  return { start, stop, api, handleUpdate, applyProfileCopy, getBotUsername: () => botUsername, getStatus };
+  return {
+    start,
+    stop,
+    api,
+    handleUpdate,
+    applyProfileCopy,
+    setBaseUrl,
+    acceptWebhookUpdate,
+    getWebhookSecret: () => WEBHOOK_SECRET,
+    getBotUsername: () => botUsername,
+    getStatus,
+  };
 }
 
 function isAdminRecord(user) {
