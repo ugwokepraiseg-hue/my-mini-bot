@@ -221,7 +221,7 @@ check('write-up promises no key handling', /never leave your wallet/i.test(descr
 console.log('\n[16] Buy, sell, portfolio and orders');
 const buyer = getUserByTelegramId(USER_ID);
 reply = lastUserReply(await tap('menu:buy'));
-check('buy screen lists tradable assets', /BTC/.test(reply?.payload?.text || '') && hasButton(reply, 'BTC'));
+check('buy screen lists tradable assets', hasButton(reply, 'BTC') && hasButton(reply, 'ETH'));
 check('buy screen shows the available balance', /Active balance/i.test(reply?.payload?.text || ''));
 
 reply = lastUserReply(await tap('trade:pick:buy:BTC'));
