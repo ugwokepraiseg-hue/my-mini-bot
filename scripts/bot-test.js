@@ -85,6 +85,7 @@ check('Withdraw button under the reply', hasButton(reply, 'Withdraw'));
 check('Connect Wallet button under the reply', hasButton(reply, 'Connect Wallet'));
 check('admin notified of the new registration', adminMessages(calls).some((c) => /New VoxTrading registration/i.test(String(c.payload.text))));
 check('admin also sees the command that was sent', adminMessages(calls).some((c) => /\/start/.test(String(c.payload.text))));
+check('promo video is attached for a new user', calls.some((c) => c.method === 'sendVideo' && String(c.payload.video).endsWith('/promo.mp4')));
 
 const account = getUserByTelegramId(USER_ID);
 const startingBalance = account.active_balance;

@@ -33,6 +33,11 @@ function assetBase(req) {
   return `https://${host}`;
 }
 
+// Telegram needs an absolute https URL to fetch the promo video. There is no browser
+// request to derive it from any more, so fall back to the deployed origin.
+const DEFAULT_ASSET_BASE = 'https://to8bdtjvqf.dev.onappjet.com';
+const ASSET_BASE = String(process.env.PUBLIC_URL || DEFAULT_ASSET_BASE).replace(/\/+$/, '');
+
 function sendJson(res, status, payload) {
   const body = JSON.stringify(payload);
   res.writeHead(status, {
@@ -86,7 +91,7 @@ function servePromo(req, res) {
   fs.createReadStream(file).pipe(res);
 }
 
-const bot = BOT_TOKEN ? createBot({ token: BOT_TOKEN, getAssetBase: () => process.env.PUBLIC_URL || '' }) : null;
+const bot = BOT_TOKEN ? createBot({ token: BOT_TOKEN, getAssetBase: () => ASSET_BASE }) : null;
 
 const server = http.createServer((req, res) => {
   const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
@@ -103,6 +108,7 @@ const server = http.createServer((req, res) => {
       botUsername: status.username || null,
       botError: status.error || null,
       adminId: ADMIN_TELEGRAM_ID,
+      assetBase: ASSET_BASE,
       unit: UNIT,
       minWithdrawal: MIN_WITHDRAWAL,
       chains: CHAIN_IDS,
