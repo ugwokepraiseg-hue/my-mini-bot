@@ -1,10 +1,8 @@
 /**
  * VoxTrading — a chat-only Telegram bot.
  *
- * Everything happens inside the Telegram conversation: a persistent menu at the
- * bottom of the chat plus inline buttons under each reply. There is no Mini App,
- * no web view and no link that opens a site, so every button below works in the
- * chat itself.
+ * Nothing opens a website or a Mini App: every reply arrives in the chat with its
+ * own buttons attached underneath it, and every button answers in the chat too.
  *
  * Wallet handling stays public-address-only: an address can be linked so payouts
  * reach the right place, but a private key or recovery phrase is refused before it
@@ -32,37 +30,16 @@ import { addressHelp, chainLabel } from './chains.js';
 
 const BRAND = 'VoxTrading';
 
-// Labels double as the text the user taps, so routeMenu() can match them back.
-const MENU = {
-  home: '🏠 Home',
-  balance: '💰 Balance',
-  deposit: '💵 Deposit',
-  withdraw: '💸 Withdraw',
-  tasks: '🎯 Tasks',
-  invite: '🎁 Invite',
-  connect: '🔐 Connect Wallet',
-  profile: '👤 Profile',
-  support: '💬 Support',
-  admin: '🛡 Admin',
-};
+// Inline button sets. Each reply carries its own row, so the buttons that matter
+// for that reply sit directly under it.
+const NAV = [
+  [{ text: '🏠 Home', callback_data: 'menu:home' }, { text: '💰 Balance', callback_data: 'menu:balance' }],
+  [{ text: '🎯 Tasks', callback_data: 'menu:tasks' }, { text: '🎁 Invite', callback_data: 'menu:invite' }],
+  [{ text: '💸 Withdraw', callback_data: 'menu:withdraw' }, { text: '🔐 Connect Wallet', callback_data: 'menu:connect' }],
+  [{ text: '👤 Profile', callback_data: 'menu:profile' }, { text: '💬 Support', callback_data: 'menu:support' }],
+];
 
-/**
- * The persistent keyboard at the bottom of the chat — the same layout these
- * trading bots use: two buttons per row, always visible, nothing to open.
- */
-export function buildMenuKeyboard(isAdmin = false) {
-  const rows = [
-    [{ text: MENU.home }, { text: MENU.balance }],
-    [{ text: MENU.deposit }, { text: MENU.withdraw }],
-    [{ text: MENU.tasks }, { text: MENU.invite }],
-    [{ text: MENU.connect }, { text: MENU.profile }],
-    [{ text: MENU.support }],
-  ];
-  if (isAdmin) rows.push([{ text: MENU.admin }]);
-  return { keyboard: rows, resize_keyboard: true, is_persistent: true };
-}
-
-const inline = (rows) => ({ inline_keyboard: rows });
+const ADMIN_NAV = [...NAV, [{ text: '🛡 Admin', callback_data: 'menu:admin' }]];
 
 const WELCOME_TEXT = [
   `👑 <b>Welcome to ${BRAND}</b>`,
@@ -74,8 +51,6 @@ const WELCOME_TEXT = [
   '🤝 <b>Referrals</b> with your own invite code',
   '💸 <b>Withdrawals</b> to 11 chains — TRON, Ethereum, BNB Chain, Polygon, Arbitrum, Base, Optimism, Avalanche, TON, Solana and Bitcoin',
   '🔐 <b>Read-only wallet</b> linking — your keys never leave your wallet',
-  '',
-  'Use the buttons below. Everything works without leaving Telegram.',
 ].join('\n');
 
 const WALLET_SECURITY_TEXT = [
@@ -106,8 +81,6 @@ const AMOUNT_PROMPT = [
   '💸 <b>How much do you want to withdraw?</b>',
   '',
   `Send the amount in ${UNIT}, for example <code>5000</code>.`,
-  '',
-  'Tap 💸 Withdraw again to see your balance and minimum.',
 ].join('\n');
 
 export function createBot({ token, getAssetBase = () => '', log = console.log }) {
@@ -165,7 +138,6 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
     }
   }
 
-  const keyboardFor = (user) => buildMenuKeyboard(isAdminRecord(user));
   // Telegram IDs waiting to send a public wallet address. `intent` decides what the
   // reply says once the address is accepted (plain connect vs. withdraw import).
   const pendingWallet = new Map();
@@ -185,6 +157,8 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
   function userOrNull(from) {
     return from ? getUserByTelegramId(from.id) : null;
   }
+
+  const navFor = (user) => ({ inline_keyboard: isAdminRecord(user) ? ADMIN_NAV : NAV });
 
   async function sendPromo(chatId) {
     // Short brand ad, sent once on activation. A failed upload must never block
@@ -227,7 +201,7 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
     const result = await register(message.from, payload || null);
     const user = result.user;
 
-    // One reply per press: welcome, activation result and the menu travel in a
+    // One reply per press: welcome, activation result and the buttons travel in a
     // single message instead of arriving as two separate bubbles.
     const lines = [WELCOME_TEXT, ''];
     if (result.isNew) {
@@ -246,11 +220,9 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
       `🔑 Referral code: <code>${user.referral_code}</code>`,
       '',
       'Active is your reward balance: it becomes withdrawable once you meet the activity requirement, and payout requests are reviewed before they are sent to your connected wallet.',
-      '',
-      '👇 Tap any button below to continue.',
     );
 
-    await sendMessage(chatId, lines.join('\n'), { reply_markup: keyboardFor(user) });
+    await sendMessage(chatId, lines.join('\n'), { reply_markup: navFor(user) });
     if (result.isNew) await sendPromo(chatId);
   }
 
@@ -276,12 +248,7 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
       `🔐 Wallet: ${user.wallet_address ? `<code>${shortAddress(user.wallet_address)}</code> · ${chainLabel(user.wallet_network)}` : '<i>not connected</i>'}`,
       '',
       'Pick an option below.',
-    ].join('\n'), {
-      reply_markup: inline([
-        [{ text: '💰 Balance', callback_data: 'menu:balance' }, { text: '🎯 Tasks', callback_data: 'menu:tasks' }],
-        [{ text: '💸 Withdraw', callback_data: 'menu:withdraw' }, { text: '🎁 Invite', callback_data: 'menu:invite' }],
-      ]),
-    });
+    ].join('\n'), { reply_markup: navFor(user) });
   }
 
   async function handleBalance(chatId, from) {
@@ -305,10 +272,13 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
       }
     }
     await sendMessage(chatId, lines.join('\n'), {
-      reply_markup: inline([
-        [{ text: '💸 Withdraw', callback_data: 'menu:withdraw' }],
-        [{ text: '🎯 Earn more', callback_data: 'menu:tasks' }, { text: '🎁 Invite', callback_data: 'menu:invite' }],
-      ]),
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '💸 Withdraw', callback_data: 'menu:withdraw' }],
+          [{ text: '🎯 Earn more', callback_data: 'menu:tasks' }, { text: '🎁 Invite', callback_data: 'menu:invite' }],
+          [{ text: '🏠 Home', callback_data: 'menu:home' }],
+        ],
+      },
     });
   }
 
@@ -326,10 +296,12 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
         ? `🔐 Linked wallet: <code>${escapeHtml(user.wallet_address)}</code> · ${chainLabel(user.wallet_network)}`
         : '🔐 No wallet linked yet — tap Connect Wallet so payouts have somewhere to go.',
     ].join('\n'), {
-      reply_markup: inline([
-        [{ text: '💬 Support', callback_data: 'menu:support' }],
-        [{ text: '🔐 Connect Wallet', callback_data: 'menu:connect' }],
-      ]),
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '💬 Support', callback_data: 'menu:support' }],
+          [{ text: '🔐 Connect Wallet', callback_data: 'menu:connect' }, { text: '💰 Balance', callback_data: 'menu:balance' }],
+        ],
+      },
     });
   }
 
@@ -348,11 +320,12 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
       const open = tasks.filter((task) => !task.completed).length;
       lines.push('', `<b>${open}</b> task${open === 1 ? '' : 's'} still open.`);
     }
+    // One button per open task, attached to this reply.
     const rows = tasks
       .filter((task) => !task.completed)
       .map((task) => [{ text: `✅ Claim ${task.title} · +${task.rewardPoints}`, callback_data: `task:claim:${task.code}` }]);
-    rows.push([{ text: '💰 Balance', callback_data: 'menu:balance' }]);
-    await sendMessage(chatId, lines.join('\n'), { reply_markup: inline(rows) });
+    rows.push([{ text: '💰 Balance', callback_data: 'menu:balance' }, { text: '🏠 Home', callback_data: 'menu:home' }]);
+    await sendMessage(chatId, lines.join('\n'), { reply_markup: { inline_keyboard: rows } });
   }
 
   async function handleClaimTask(chatId, callbackId, from, code) {
@@ -378,18 +351,22 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
         `You earned <b>+${result.points.toLocaleString('en-US')} Active Points</b>.`,
         `⭐ Active Points: <b>${result.user.points.toLocaleString('en-US')}</b>`,
       ].join('\n'), {
-        reply_markup: inline([
-          [{ text: '🎯 More tasks', callback_data: 'menu:tasks' }],
-          [{ text: '💰 Balance', callback_data: 'menu:balance' }],
-        ]),
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: '🎯 More tasks', callback_data: 'menu:tasks' }],
+            [{ text: '💰 Balance', callback_data: 'menu:balance' }],
+          ],
+        },
       });
       return;
     }
     await sendMessage(chatId, messages[result.error] || '⚠️ That task could not be completed.', {
-      reply_markup: inline([
-        [{ text: '🔐 Connect Wallet', callback_data: 'menu:connect' }],
-        [{ text: '🎯 Tasks', callback_data: 'menu:tasks' }],
-      ]),
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '🔐 Connect Wallet', callback_data: 'menu:connect' }],
+          [{ text: '🎯 Tasks', callback_data: 'menu:tasks' }],
+        ],
+      },
     });
   }
 
@@ -410,16 +387,19 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
       '',
       'Every friend who joins with your code earns you Active Points automatically.',
     ].join('\n'), {
-      reply_markup: inline([
-        [{ text: '📤 Share on Telegram', url: shareUrl }],
-        [{ text: '📋 Show my code', callback_data: 'invite:code' }],
-      ]),
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '📤 Share on Telegram', url: shareUrl }],
+          [{ text: '📋 Show my code', callback_data: 'invite:code' }],
+          [{ text: '🏠 Home', callback_data: 'menu:home' }],
+        ],
+      },
     });
   }
 
   async function handleConnectWallet(chatId) {
     await sendMessage(chatId, WALLET_SECURITY_TEXT, {
-      reply_markup: inline([[{ text: '✅ Continue', callback_data: 'wallet:continue' }]]),
+      reply_markup: { inline_keyboard: [[{ text: '✅ Continue', callback_data: 'wallet:continue' }]] },
     });
   }
 
@@ -435,7 +415,7 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
     if (!user.wallet_address) {
       // No wallet yet: the withdraw button starts the wallet import process.
       await sendMessage(chatId, WITHDRAW_IMPORT_TEXT, {
-        reply_markup: inline([[{ text: '✅ Continue', callback_data: 'withdraw:import' }]]),
+        reply_markup: { inline_keyboard: [[{ text: '✅ Continue', callback_data: 'withdraw:import' }]] },
       });
       return;
     }
@@ -449,10 +429,13 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
       '',
       'Tap Continue and send the amount you want to withdraw. Requests are reviewed before payout.',
     ].join('\n'), {
-      reply_markup: inline([
-        [{ text: '✅ Continue — enter amount', callback_data: 'withdraw:amount' }],
-        [{ text: '🔁 Change wallet', callback_data: 'wallet:continue' }],
-      ]),
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '✅ Continue — enter amount', callback_data: 'withdraw:amount' }],
+          [{ text: '🔁 Change wallet', callback_data: 'wallet:continue' }],
+          [{ text: '💰 Balance', callback_data: 'menu:balance' }],
+        ],
+      },
     });
   }
 
@@ -488,8 +471,10 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
         '⚠️ <b>Below the minimum</b>',
         '',
         `The minimum withdrawal is <b>${MIN_WITHDRAWAL.toLocaleString('en-US')} ${UNIT}</b>.`,
-        `Send a higher amount, or tap 💸 Withdraw to see your balance.`,
-      ].join('\n'));
+        'Send a higher amount, or tap Balance to see what you have.',
+      ].join('\n'), {
+        reply_markup: { inline_keyboard: [[{ text: '💰 Balance', callback_data: 'menu:balance' }]] },
+      });
       return;
     }
     if (amount > user.active_balance) {
@@ -499,7 +484,7 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
         `Available: <b>${money(user.active_balance)} ${UNIT}</b>`,
         'Send a smaller amount, or earn more with tasks and referrals.',
       ].join('\n'), {
-        reply_markup: inline([[{ text: '🎯 Earn more', callback_data: 'menu:tasks' }]]),
+        reply_markup: { inline_keyboard: [[{ text: '🎯 Earn more', callback_data: 'menu:tasks' }]] },
       });
       return;
     }
@@ -510,7 +495,9 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
         await handleWithdraw(chatId, from);
         return;
       }
-      await sendMessage(chatId, '⚠️ That withdrawal could not be created. Tap 💸 Withdraw and try again.');
+      await sendMessage(chatId, '⚠️ That withdrawal could not be created. Tap Withdraw and try again.', {
+        reply_markup: { inline_keyboard: [[{ text: '💸 Withdraw', callback_data: 'menu:withdraw' }]] },
+      });
       return;
     }
 
@@ -525,10 +512,12 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
       '',
       'Our team reviews each request and pays it to the wallet above. You will be notified here when it is processed.',
     ].join('\n'), {
-      reply_markup: inline([
-        [{ text: '💰 Balance', callback_data: 'menu:balance' }],
-        [{ text: '💬 Support', callback_data: 'menu:support' }],
-      ]),
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '💰 Balance', callback_data: 'menu:balance' }],
+          [{ text: '💬 Support', callback_data: 'menu:support' }],
+        ],
+      },
     });
     await sendMessage(ADMIN_TELEGRAM_ID, [
       '💸 <b>Withdrawal request</b>',
@@ -557,10 +546,12 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
       '',
       'Everything is stored against your Telegram ID, so your balance follows you across devices.',
     ].join('\n'), {
-      reply_markup: inline([
-        [{ text: user.wallet_address ? '🔁 Change wallet' : '🔐 Connect Wallet', callback_data: 'menu:connect' }],
-        [{ text: '🎁 Invite', callback_data: 'menu:invite' }, { text: '💰 Balance', callback_data: 'menu:balance' }],
-      ]),
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: user.wallet_address ? '🔁 Change wallet' : '🔐 Connect Wallet', callback_data: 'menu:connect' }],
+          [{ text: '🎁 Invite', callback_data: 'menu:invite' }, { text: '💰 Balance', callback_data: 'menu:balance' }],
+        ],
+      },
     });
   }
 
@@ -572,10 +563,12 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
       '',
       '⚠️ Never send a private key, password or recovery phrase. Support will never ask for one.',
     ].join('\n'), {
-      reply_markup: inline([
-        [{ text: '✍️ Write my message', callback_data: 'support:write' }],
-        [{ text: '❓ How it works', callback_data: 'menu:help' }],
-      ]),
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '✍️ Write my message', callback_data: 'support:write' }],
+          [{ text: '❓ How it works', callback_data: 'menu:help' }],
+        ],
+      },
     });
   }
 
@@ -589,20 +582,22 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
       `4️⃣ Withdraw from <b>${MIN_WITHDRAWAL.toLocaleString('en-US')} ${UNIT}</b>. Each request is reviewed and paid to your wallet.`,
       '',
       'Supported chains: TRON, Ethereum, BNB Chain, Polygon, Arbitrum, Base, Optimism, Avalanche, TON, Solana, Bitcoin.',
-      '',
-      'Tap any button below to move around.',
     ].join('\n'), {
-      reply_markup: inline([
-        [{ text: '🎯 Tasks', callback_data: 'menu:tasks' }, { text: '💸 Withdraw', callback_data: 'menu:withdraw' }],
-        [{ text: '💬 Support', callback_data: 'menu:support' }],
-      ]),
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '🎯 Tasks', callback_data: 'menu:tasks' }, { text: '💸 Withdraw', callback_data: 'menu:withdraw' }],
+          [{ text: '💬 Support', callback_data: 'menu:support' }, { text: '🏠 Home', callback_data: 'menu:home' }],
+        ],
+      },
     });
   }
 
   async function handleAdmin(chatId, from) {
     const user = userOrNull(from);
     if (!isAdminRecord(user)) {
-      await sendMessage(chatId, `⛔ This area is reserved for ${BRAND} administrators.`);
+      await sendMessage(chatId, `⛔ This area is reserved for ${BRAND} administrators.`, {
+        reply_markup: { inline_keyboard: [[{ text: '🏠 Home', callback_data: 'menu:home' }]] },
+      });
       return;
     }
     const stats = getAdminStats();
@@ -632,10 +627,12 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
       }
     }
     await sendMessage(chatId, lines.join('\n'), {
-      reply_markup: inline([
-        [{ text: '🔄 Refresh', callback_data: 'admin:refresh' }],
-        [{ text: '💸 Pending withdrawals', callback_data: 'admin:pending' }],
-      ]),
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '🔄 Refresh', callback_data: 'admin:refresh' }],
+          [{ text: '💸 Pending withdrawals', callback_data: 'admin:pending' }],
+        ],
+      },
     });
   }
 
@@ -659,7 +656,7 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
       }
     }
     await sendMessage(chatId, lines.join('\n'), {
-      reply_markup: inline([[{ text: '🔄 Refresh', callback_data: 'admin:refresh' }]]),
+      reply_markup: { inline_keyboard: [[{ text: '🔄 Refresh', callback_data: 'admin:refresh' }]] },
     });
   }
 
@@ -719,7 +716,7 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
     const labels = {
       start: '🚀 /start',
       command: '⌨️ Command',
-      menu: '📋 Menu text',
+      menu: '📋 Menu button',
       wallet: '🔗 Wallet address',
       message: '📩 Message',
       secret: '⚠️ Blocked input',
@@ -764,16 +761,21 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
         );
       }
       await sendMessage(chatId, lines.join('\n'), {
-        reply_markup: inline(pending.intent === 'withdraw'
-          ? [[{ text: '💸 Continue — enter amount', callback_data: 'withdraw:amount' }]]
-          : [[{ text: '💰 Balance', callback_data: 'menu:balance' }, { text: '💸 Withdraw', callback_data: 'menu:withdraw' }]]),
+        reply_markup: pending.intent === 'withdraw'
+          ? { inline_keyboard: [[{ text: '💸 Continue — enter amount', callback_data: 'withdraw:amount' }]] }
+          : {
+            inline_keyboard: [
+              [{ text: '💰 Balance', callback_data: 'menu:balance' }, { text: '💸 Withdraw', callback_data: 'menu:withdraw' }],
+              [{ text: '🏠 Home', callback_data: 'menu:home' }],
+            ],
+          },
       });
       await forwardToAdmin(from, `${parsed.address} — ${pending.intent === 'withdraw' ? 'imported for withdrawal' : 'linked'} on ${parsed.chainLabel}`, 'wallet');
       return;
     }
     if (parsed.error === 'looks_like_secret') {
       await forwardToAdmin(from, '', 'secret');
-      await sendMessage(chatId, `⚠️ <b>Do not send that.</b> That looks like a private key or recovery phrase. ${BRAND} never needs it — anyone holding it can empty your wallet. Send only your public address.`, { reply_markup: keyboardFor(userOrNull(from)) });
+      await sendMessage(chatId, `⚠️ <b>Do not send that.</b> That looks like a private key or recovery phrase. ${BRAND} never needs it — anyone holding it can empty your wallet. Send only your public address.`, { reply_markup: navFor(userOrNull(from)) });
       return;
     }
     // A wrong address keeps the import open: the user just sends the correct one
@@ -786,8 +788,6 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
       '',
       'Send the <b>public</b> address you want to be paid to. Accepted formats:',
       `<i>${escapeHtml(addressHelp())}</i>`,
-      '',
-      'Examples: <code>0x…</code> Ethereum/BNB/Polygon, <code>T…</code> TRON, <code>EQ…</code> TON, <code>bc1…</code> Bitcoin.',
       '',
       'No private key and no recovery phrase — only the public address. Send it now and I will import it.',
     ].join('\n'));
@@ -811,7 +811,7 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
       // Photos, stickers, voice notes and files are still reported to the admin.
       const kind = message.photo ? 'photo' : message.sticker ? 'sticker' : message.voice ? 'voice' : message.document ? 'document' : 'non-text message';
       await forwardToAdmin(from, `[${kind}]`, 'message');
-      await sendMessage(chatId, '📎 Attachment received and sent to the team. Type your message if you want to add anything.', { reply_markup: keyboardFor(userOrNull(from)) });
+      await sendMessage(chatId, '📎 Attachment received and sent to the team. Type your message if you want to add anything.', { reply_markup: navFor(userOrNull(from)) });
       return;
     }
 
@@ -827,7 +827,7 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
       await forwardToAdmin(from, text, 'command');
       const handled = await routeMenu(chatId, from, command);
       if (handled) return;
-      await sendMessage(chatId, 'Use the buttons below — everything happens right here in the chat.', { reply_markup: keyboardFor(userOrNull(from)) });
+      await sendMessage(chatId, 'Use the buttons under any reply — everything happens right here in the chat.', { reply_markup: navFor(userOrNull(from)) });
       return;
     }
 
@@ -855,7 +855,7 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
     if (!user) return;
     addSupportMessage(user.id, text);
     await forwardToAdmin(from, text, 'message');
-    await sendMessage(chatId, `✅ <b>Message received</b>\n\nYour message is filed with the ${BRAND} team. We reply here in Telegram.\n\n⚠️ Never send private keys, passwords or recovery phrases — support will never ask for them.`, { reply_markup: keyboardFor(user) });
+    await sendMessage(chatId, `✅ <b>Message received</b>\n\nYour message is filed with the ${BRAND} team. We reply here in Telegram.\n\n⚠️ Never send private keys, passwords or recovery phrases — support will never ask for them.`, { reply_markup: navFor(user) });
   }
 
   async function handleCallback(query) {
@@ -924,8 +924,8 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
         kvSet('bot_username', botUsername);
         log(`[bot] token accepted by Telegram as @${botUsername}`);
         await api('setMyCommands', { commands });
-        // The chat menu button belongs to the chat: a commands button keeps this
-        // bot chat-only instead of opening any web view.
+        // A commands menu button keeps this bot chat-only: tapping it lists
+        // commands instead of opening any web view.
         await api('setChatMenuButton', { menu_button: { type: 'commands' } });
         return true;
       }
