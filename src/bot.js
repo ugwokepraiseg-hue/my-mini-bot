@@ -148,7 +148,10 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
   let identityError = null;
   let lastRetryAfter = 0;
   let lastErrorCode = null;
-  let rateLimitUntil = 0;
+  // Telegram throttles per method. A 429 on a profile edit must never delay the
+  // webhook registration or a reply a user is waiting for, so each method gates
+  // itself instead of sharing one global block.
+  const floodUntil = new Map();
   let floodStrikes = 0;
   // Telegram hands each update to exactly one poller. A second process using the
   // same token (an older deployment left running) silently takes half the updates,
@@ -168,10 +171,13 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
   let loopActive = false;
 
   async function api(method, payload = {}, timeoutMs = 20000) {
-    // Single gate shared by every caller: while Telegram is throttling this bot,
-    // nothing may call the API early, or the flood window restarts.
-    const gate = rateLimitUntil - Date.now();
-    if (gate > 0) await sleep(gate);
+    // Only the method Telegram actually throttled waits, and never longer than one
+    // bounded pause, so a long retry_after cannot silence the whole bot.
+    const gate = (floodUntil.get(method) || 0) - Date.now();
+    if (gate > 0) {
+      await sleep(Math.min(gate, 20000));
+      floodUntil.delete(method);
+    }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
@@ -187,7 +193,7 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
       if (data?.error_code === 429) {
         floodStrikes = Math.min(floodStrikes + 1, 6);
         const wait = Math.min(300, (lastRetryAfter || 3) * 2 ** (floodStrikes - 1));
-        rateLimitUntil = Date.now() + wait * 1000;
+        floodUntil.set(method, Date.now() + wait * 1000);
         log(`[bot] flood wait ${wait}s (strike ${floodStrikes})`);
       } else if (data?.ok) {
         floodStrikes = 0;
@@ -1661,6 +1667,17 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
     await api('setMyShortDescription', { short_description: PROFILE_SHORT_DESCRIPTION });
   }
 
+  // Telegram answers repeated profile edits with a 429 whose retry_after can run for
+  // hours, which then also delays real replies. The copy is therefore published once
+  // and skipped on later boots until it actually changes.
+  async function publishProfileCopyIfChanged() {
+    const signature = `${BRAND}|${PROFILE_DESCRIPTION}|${PROFILE_SHORT_DESCRIPTION}`;
+    const stamp = createHash('sha256').update(signature).digest('hex').slice(0, 16);
+    if (kvGet('profile_copy_hash') === stamp) return;
+    await applyProfileCopy();
+    kvSet('profile_copy_hash', stamp);
+  }
+
   async function loadIdentity() {
     const commands = [
       { command: 'start', description: 'Open majortadingbot' },
@@ -1686,7 +1703,7 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
         log(`[bot] token accepted by Telegram as @${botUsername}`);
         await api('setMyCommands', { commands });
         // The write-up Telegram shows on the profile before START is pressed.
-        await applyProfileCopy();
+        await publishProfileCopyIfChanged();
         // A commands menu button keeps this bot chat-only: tapping it lists
         // commands instead of opening any web view.
         await api('setChatMenuButton', { menu_button: { type: 'commands' } });
