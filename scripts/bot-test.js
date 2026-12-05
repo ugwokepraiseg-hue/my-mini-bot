@@ -43,6 +43,7 @@ globalThis.fetch = async (url, options = {}) => {
 };
 
 const { createBot } = await import('../src/bot.js');
+const { getHolding } = await import('../src/trading.js');
 const { getUserByTelegramId } = await import('../src/users.js');
 
 const bot = createBot({ token: 'TEST:TOKEN', getAssetBase: () => 'https://example.test', log: () => {} });
@@ -216,6 +217,43 @@ check('description fits the Telegram limit', description.length <= 512, `${descr
 check('short description is set', shortDescription.length > 0);
 check('short description fits the Telegram limit', shortDescription.length <= 120, `${shortDescription.length} chars`);
 check('write-up promises no key handling', /never leave your wallet/i.test(description));
+
+console.log('\n[16] Buy, sell, portfolio and orders');
+const buyer = getUserByTelegramId(USER_ID);
+reply = lastUserReply(await tap('menu:buy'));
+check('buy screen lists tradable assets', /BTC/.test(reply?.payload?.text || '') && hasButton(reply, 'BTC'));
+check('buy screen shows the available balance', /Active balance/i.test(reply?.payload?.text || ''));
+
+reply = lastUserReply(await tap('trade:pick:buy:BTC'));
+check('picking an asset asks for the amount', /amount/i.test(reply?.payload?.text || ''));
+
+const beforeBuy = getUserByTelegramId(USER_ID).active_balance;
+const buyRun = await sendText('500');
+reply = lastUserReply(buyRun);
+check('buy confirms the fill', /filled/i.test(reply?.payload?.text || ''), String(reply?.payload?.text || '').slice(0, 80));
+check('buy debits the Active balance', getUserByTelegramId(USER_ID).active_balance === beforeBuy - 500);
+check('the position is recorded', Boolean(getHolding(buyer.id, 'BTC')));
+check('the trade reaches the admin', adminMessages(buyRun).some((c) => /BTC/i.test(String(c.payload.text))));
+
+reply = lastUserReply(await tap('menu:portfolio'));
+check('portfolio shows the new position', /BTC/.test(reply?.payload?.text || ''));
+
+reply = lastUserReply(await tap('menu:orders'));
+check('order history lists the buy', /Buy/i.test(reply?.payload?.text || '') && /BTC/.test(reply?.payload?.text || ''));
+
+reply = lastUserReply(await tap('trade:pick:buy:ETH'));
+check('below the minimum is refused', /minimum/i.test(lastUserReply(await sendText('1'))?.payload?.text || ''));
+
+const beforeSell = getUserByTelegramId(USER_ID).active_balance;
+reply = lastUserReply(await tap('trade:pick:sell:BTC'));
+check('sell asks for the amount', /amount/i.test(reply?.payload?.text || ''));
+reply = lastUserReply(await sendText('200'));
+check('sell confirms the fill', /sold|filled/i.test(reply?.payload?.text || ''));
+check('sell credits the Active balance', getUserByTelegramId(USER_ID).active_balance === beforeSell + 200);
+
+reply = lastUserReply(await tap('menu:settings'));
+check('settings screen opens', /settings/i.test(reply?.payload?.text || ''));
+check('settings offers an alerts toggle', hasButton(reply, 'Alerts') || /alerts/i.test(JSON.stringify(reply?.payload || {})));
 
 console.log(`\n${passed} passed, ${failures.length} failed`);
 if (failures.length) {
