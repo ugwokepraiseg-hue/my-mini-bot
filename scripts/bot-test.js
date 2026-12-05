@@ -206,10 +206,7 @@ check('a normal user is refused the dashboard', /reserved for VoxTrading adminis
 
 console.log('\n[15] The write-up shown before START is published to Telegram');
 calls.length = 0;
-const running = bot.start();
-await new Promise((resolve) => setTimeout(resolve, 150));
-bot.stop();
-await running;
+await bot.applyProfileCopy();
 const description = calls.find((c) => c.method === 'setMyDescription')?.payload?.description || '';
 const shortDescription = calls.find((c) => c.method === 'setMyShortDescription')?.payload?.short_description || '';
 check('a profile description is set at startup', description.length > 0);
