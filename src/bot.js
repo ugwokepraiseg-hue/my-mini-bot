@@ -28,7 +28,22 @@ import {
 import { kvGet, kvSet } from './db.js';
 import { CHAINS, addressHelp, chainLabel } from './chains.js';
 import { getAsset, getQuote, getQuotes, listAssets } from './prices.js';
-import { MIN_TRADE_USD, buy, getHolding, getOrders, portfolio, sell } from './trading.js';
+import {
+  MIN_TRADE_USD,
+  buy,
+  cancelAllLimitOrders,
+  computeSignals,
+  copyTrader,
+  fillLimitOrders,
+  getHolding,
+  getOrders,
+  listCopiedTraders,
+  listLimitOrders,
+  placeLimitOrder,
+  portfolio,
+  sell,
+  stopCopyingTrader,
+} from './trading.js';
 
 const BRAND = 'majortadingbot';
 // Chain copy is derived from the catalogue so it can never drift out of date.
@@ -38,26 +53,20 @@ const CHAIN_ROLL = `${CHAINS.slice(0, 8).map((chain) => chain.short).join(', ')}
 // Inline button sets. Each reply carries its own row, so the buttons that matter
 // for that reply sit directly under it.
 const NAV = [
-  // Contextual row above the destinations, like the reference bot's Back/Refresh.
-  [{ text: '⬅️ Back', callback_data: 'menu:home' }, { text: '♾️ Refresh', callback_data: 'menu:refresh' }],
-  [{ text: '📈 Buy', callback_data: 'menu:buy' }, { text: '📉 Sell', callback_data: 'menu:sell' }],
-  [{ text: '💼 Portfolio', callback_data: 'menu:portfolio' }, { text: '📜 Orders', callback_data: 'menu:orders' }],
-  [{ text: '🏠 Home', callback_data: 'menu:home' }, { text: '💰 Balance', callback_data: 'menu:balance' }],
-  [{ text: '🎯 Tasks', callback_data: 'menu:tasks' }, { text: '🎁 Invite', callback_data: 'menu:invite' }],
-  [{ text: '💸 Withdraw', callback_data: 'menu:withdraw' }, { text: '🔐 Connect Wallet', callback_data: 'menu:connect' }],
-  [{ text: '⚙️ Settings', callback_data: 'menu:settings' }, { text: '👤 Profile', callback_data: 'menu:profile' }],
-  [{ text: '💬 Support', callback_data: 'menu:support' }],
+  // Two columns, four rows — the exact grid the reference bot shows under its reply.
+  [{ text: '💵 Buy', callback_data: 'menu:buy' }, { text: '💸 Sell', callback_data: 'menu:sell' }],
+  [{ text: '🏦 Assets', callback_data: 'menu:assets' }, { text: '📌 Limit Order', callback_data: 'menu:limit' }],
+  [{ text: '💸 Sniping', callback_data: 'menu:sniping' }, { text: '🚚 Copy Trading', callback_data: 'menu:copy' }],
+  [{ text: '📊 Signals', callback_data: 'menu:signals' }, { text: '🔥 FOMO Signal', callback_data: 'menu:fomo' }],
 ];
 
 const ADMIN_NAV = [...NAV, [{ text: '🛡 Admin', callback_data: 'menu:admin' }]];
 
-// The docked grid under the chat: four rows of two, the same shape as the
-// reference bot, but carrying this bot's own destinations.
+// The docked keyboard is the same two rows the reference bot docks: Back and
+// Refresh on top, then a single full-width Copy A Trader button.
 const REPLY_ROWS = [
-  ['📈 Buy', '📉 Sell'],
-  ['💼 Portfolio', '💰 Balance'],
-  ['🎯 Tasks', '🎁 Invite'],
-  ['💸 Withdraw', '🔐 Connect Wallet'],
+  ['⬅️ Back', '♾️ Refresh'],
+  ['Copy A Trader'],
 ];
 
 const ADMIN_KEY = '🛡 Admin';
@@ -213,17 +222,9 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
   // handler its inline button already uses.
   const REPLY_ACTIONS = {
     [ADMIN_KEY]: handleAdmin,
-    '🏠 Home': handleHome,
-    '💰 Balance': handleBalance,
-    '📈 Buy': handleBuy,
-    '📉 Sell': handleSell,
-    '💼 Portfolio': handlePortfolio,
-    '🎯 Tasks': handleTasks,
-    '🎁 Invite': handleInvite,
-    '💸 Withdraw': handleWithdraw,
-    '🔐 Connect Wallet': handleConnectWallet,
-    '👤 Profile': handleProfile,
-    '💬 Support': handleSupport,
+    '⬅️ Back': handleHome,
+    '♾️ Refresh': handleRefreshScreen,
+    'Copy A Trader': handleCopyTrading,
   };
 
   async function sendPromo(chatId) {
