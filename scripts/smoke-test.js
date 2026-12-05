@@ -215,10 +215,14 @@ try {
   const guestRes = await fetch(`${BASE}/api/session`, { headers: { 'x-voxtrading-guest': guestKey } });
   const guestBody = await guestRes.json().catch(() => ({}));
   check('underscore guest id is accepted', guestRes.status === 200, `status ${guestRes.status}`);
-  check('guest session is not preview', guestBody.data?.preview === false, String(guestBody.data?.preview));
-  check('guest account is namespaced', String(guestBody.data?.user?.telegramId || '').startsWith('guest:'), String(guestBody.data?.user?.telegramId));
+  check('guest session is not preview', guestBody.preview === false, String(guestBody.preview));
+  check('guest account is flagged as guest', guestBody.guest === true, String(guestBody.guest));
+  check('guest account has a namespaced id', String(guestBody.user?.telegramId || guestBody.user?.telegram_id || '').startsWith('guest:'), String(guestBody.user?.telegramId || guestBody.user?.telegram_id));
+  // Without BOT_TOKEN the server cannot demand Telegram auth, so a malformed id
+  // must simply not be treated as a guest account (it falls back to preview).
   const shortGuest = await fetch(`${BASE}/api/session`, { headers: { 'x-voxtrading-guest': 'g_1' } });
-  check('too-short guest id is rejected', shortGuest.status !== 200, `status ${shortGuest.status}`);
+  const shortBody = await shortGuest.json().catch(() => ({}));
+  check('too-short guest id is not a guest account', shortBody.guest === false, String(shortBody.guest));
 } catch (error) {
   failures.push(`unexpected error: ${error.message}`);
   console.error(error);
