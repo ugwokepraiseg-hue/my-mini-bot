@@ -107,7 +107,9 @@ const server = http.createServer((req, res) => {
       botOnline: Boolean(status.polling),
       botUsername: status.username || null,
       botError: status.error || null,
-      adminId: ADMIN_TELEGRAM_ID,
+      // A Telegram chat id is numeric, so the health contract emits it as a number
+      // (null when no usable id is configured). Internal comparisons stay string-based.
+      adminId: /^\d+$/.test(ADMIN_TELEGRAM_ID) ? Number(ADMIN_TELEGRAM_ID) : null,
       assetBase: ASSET_BASE,
       unit: UNIT,
       minWithdrawal: MIN_WITHDRAWAL,
