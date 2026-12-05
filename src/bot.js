@@ -1217,6 +1217,7 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
   // Kept separate from the polling loop so the write-up can be re-published (and
   // tested) without starting the bot.
   async function applyProfileCopy() {
+    await api('setMyName', { name: BRAND });
     await api('setMyDescription', { description: PROFILE_DESCRIPTION });
     await api('setMyShortDescription', { short_description: PROFILE_SHORT_DESCRIPTION });
   }
