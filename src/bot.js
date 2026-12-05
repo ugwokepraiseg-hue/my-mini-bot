@@ -1662,9 +1662,10 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
   // Kept separate from the polling loop so the write-up can be re-published (and
   // tested) without starting the bot.
   async function applyProfileCopy() {
-    await api('setMyName', { name: BRAND });
-    await api('setMyDescription', { description: PROFILE_DESCRIPTION });
-    await api('setMyShortDescription', { short_description: PROFILE_SHORT_DESCRIPTION });
+    const name = await api('setMyName', { name: BRAND });
+    const description = await api('setMyDescription', { description: PROFILE_DESCRIPTION });
+    const short = await api('setMyShortDescription', { short_description: PROFILE_SHORT_DESCRIPTION });
+    return Boolean(name.ok && description.ok && short.ok);
   }
 
   // Telegram answers repeated profile edits with a 429 whose retry_after can run for
@@ -1674,8 +1675,9 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
     const signature = `${BRAND}|${PROFILE_DESCRIPTION}|${PROFILE_SHORT_DESCRIPTION}`;
     const stamp = createHash('sha256').update(signature).digest('hex').slice(0, 16);
     if (kvGet('profile_copy_hash') === stamp) return;
-    await applyProfileCopy();
-    kvSet('profile_copy_hash', stamp);
+    // Only recorded once Telegram accepted it, so a throttled attempt is retried on a
+    // later boot instead of silently leaving the profile without its write-up.
+    if (await applyProfileCopy()) kvSet('profile_copy_hash', stamp);
   }
 
   async function loadIdentity() {
