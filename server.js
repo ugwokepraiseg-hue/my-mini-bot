@@ -31,7 +31,10 @@ const publicDir = path.join(rootDir, 'public');
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
 const BOT_TOKEN = String(
-  process.env.BOT_TOKEN || process.env.TELEGRAM_BOT_TOKEN || process.env.TELEGRAM_TOKEN || '',
+  process.env.BOT_TOKEN || process.env.TELEGRAM_BOT_TOKEN || process.env.TELEGRAM_TOKEN
+    // Also accept the key exactly as it is saved in Settings ("BOT TOKEN"), so the
+    // bot starts even though the variable name contains a space.
+    || process.env['BOT TOKEN'] || '',
 ).trim();
 const PREVIEW_MODE = !BOT_TOKEN;
 
