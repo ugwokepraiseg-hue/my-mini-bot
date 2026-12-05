@@ -1,5 +1,5 @@
 /**
- * Behaviour test for the chat-only VoxTrading bot.
+ * Behaviour test for the chat-only majortadingbot.
  *
  * Drives the real handler with a stubbed Telegram API, so every assertion is about
  * what the user would actually see in the chat: one reply per press, buttons attached
@@ -35,7 +35,7 @@ globalThis.fetch = async (url, options = {}) => {
   const payload = JSON.parse(options.body || '{}');
   calls.push({ method, payload });
   const result = method === 'getMe'
-    ? { id: 777, username: 'VoxTradingBot', is_bot: true }
+    ? { id: 777, username: 'majortadingbot', is_bot: true }
     : method === 'getUpdates'
       ? []
       : { message_id: calls.length };
@@ -77,7 +77,7 @@ const callbackOf = (call, label) => buttons(call).find((b) => String(b.text).toL
 console.log('[1] /start registers the user and replies once with the docked grid');
 let reply = lastUserReply(await sendText('/start'));
 check('exactly one reply to the user', userMessages(await Promise.resolve(calls)).length === 1, `${userMessages(calls).length} replies`);
-check('welcome message shown', /Welcome to VoxTrading/i.test(reply?.payload?.text || ''));
+check('welcome message shown', /Welcome to majortadingbot/i.test(reply?.payload?.text || ''));
 check('activation congratulations shown', /Congratulations/i.test(reply?.payload?.text || ''));
 const dock = reply?.payload?.reply_markup;
 const grid = Array.isArray(dock?.keyboard) ? dock.keyboard : [];
@@ -90,7 +90,7 @@ check('grid carries Tasks', gridLabels.some((l) => /Tasks/.test(l)));
 check('grid carries Withdraw', gridLabels.some((l) => /Withdraw/.test(l)));
 check('grid carries Connect Wallet', gridLabels.some((l) => /Connect Wallet/.test(l)));
 check('grid opens nothing — no web_app button', !JSON.stringify(dock || {}).includes('web_app'));
-check('admin notified of the new registration', adminMessages(calls).some((c) => /New VoxTrading registration/i.test(String(c.payload.text))));
+check('admin notified of the new registration', adminMessages(calls).some((c) => /New majortadingbot registration/i.test(String(c.payload.text))));
 check('admin also sees the command that was sent', adminMessages(calls).some((c) => /\/start/.test(String(c.payload.text))));
 check('promo video is attached for a new user', calls.some((c) => c.method === 'sendVideo' && String(c.payload.video).endsWith('/promo.mp4')));
 
@@ -202,7 +202,7 @@ updateId += 1;
 calls.length = 0;
 await bot.handleUpdate({ update_id: updateId, message: { message_id: updateId, from: normalFrom, chat: { id: USER_ID + 1, type: 'private' }, date: 1, text: '/admin' } });
 const normalReply = calls.filter((c) => c.method === 'sendMessage' && String(c.payload.chat_id) === String(USER_ID + 1)).at(-1);
-check('a normal user is refused the dashboard', /reserved for VoxTrading administrators/i.test(normalReply?.payload?.text || ''));
+check('a normal user is refused the dashboard', /reserved for majortadingbot administrators/i.test(normalReply?.payload?.text || ''));
 
 console.log('\n[15] The write-up shown before START is published to Telegram');
 calls.length = 0;
@@ -210,7 +210,7 @@ await bot.applyProfileCopy();
 const description = calls.find((c) => c.method === 'setMyDescription')?.payload?.description || '';
 const shortDescription = calls.find((c) => c.method === 'setMyShortDescription')?.payload?.short_description || '';
 check('a profile description is set at startup', description.length > 0);
-check('write-up names the brand and what the bot does', /VoxTrading/.test(description) && /Tasks/.test(description) && /Referrals/.test(description) && /Withdrawals/.test(description));
+check('write-up names the brand and what the bot does', /majortadingbot/.test(description) && /Tasks/.test(description) && /Referrals/.test(description) && /Withdrawals/.test(description));
 check('write-up tells the user to press START', /START/.test(description));
 check('description fits the Telegram limit', description.length <= 512, `${description.length} chars`);
 check('short description is set', shortDescription.length > 0);
@@ -223,4 +223,4 @@ if (failures.length) {
   for (const failure of failures) console.log(` - ${failure}`);
   process.exit(1);
 }
-console.log('VoxTrading bot behaviour test passed.');
+console.log('majortadingbot behaviour test passed.');
