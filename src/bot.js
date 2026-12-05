@@ -594,7 +594,9 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
 
   async function handleAdmin(chatId, from) {
     const user = userOrNull(from);
-    if (!isAdminRecord(user)) {
+    // The configured admin must reach the dashboard even on their very first press,
+    // before any user record exists for them.
+    if (!isAdminRecord(user) && !isConfiguredAdmin(from)) {
       await sendMessage(chatId, `⛔ This area is reserved for ${BRAND} administrators.`, {
         reply_markup: { inline_keyboard: [[{ text: '🏠 Home', callback_data: 'menu:home' }]] },
       });
@@ -638,7 +640,7 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
 
   async function handleAdminPending(chatId, callbackId, from) {
     const user = userOrNull(from);
-    if (!isAdminRecord(user)) {
+    if (!isAdminRecord(user) && !isConfiguredAdmin(from)) {
       await api('answerCallbackQuery', { callback_query_id: callbackId, text: 'Admins only' });
       return;
     }
@@ -1004,6 +1006,12 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
 
 function isAdminRecord(user) {
   return Boolean(user && (user.is_admin || String(user.telegram_id) === ADMIN_TELEGRAM_ID));
+}
+
+// The admin id from the environment is authoritative on its own: the dashboard must
+// work before the admin's own user record has been created.
+function isConfiguredAdmin(from) {
+  return Boolean(from && ADMIN_TELEGRAM_ID && String(from.id) === ADMIN_TELEGRAM_ID);
 }
 
 export function escapeHtml(value) {

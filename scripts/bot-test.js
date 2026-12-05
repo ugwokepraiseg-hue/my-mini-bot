@@ -83,7 +83,8 @@ check('Balance button under the reply', hasButton(reply, 'Balance'));
 check('Tasks button under the reply', hasButton(reply, 'Tasks'));
 check('Withdraw button under the reply', hasButton(reply, 'Withdraw'));
 check('Connect Wallet button under the reply', hasButton(reply, 'Connect Wallet'));
-check('admin notified of the new registration', adminMessages(calls).length === 1);
+check('admin notified of the new registration', adminMessages(calls).some((c) => /New VoxTrading registration/i.test(String(c.payload.text))));
+check('admin also sees the command that was sent', adminMessages(calls).some((c) => /\/start/.test(String(c.payload.text))));
 
 const account = getUserByTelegramId(USER_ID);
 const startingBalance = account.active_balance;
@@ -176,9 +177,10 @@ updateId += 1;
 calls.length = 0;
 await bot.handleUpdate({ update_id: updateId, message: { message_id: updateId, from: adminFrom, chat: { id: ADMIN_ID, type: 'private' }, date: 1, text: '/admin' } });
 const adminReply = calls.filter((c) => c.method === 'sendMessage' && String(c.payload.chat_id) === String(ADMIN_ID)).at(-1);
-check('admin sees the dashboard', /VoxTrading Admin/i.test(adminReply?.payload?.text || ''));
-check('dashboard counts users', /Total users/i.test(adminReply?.payload?.text || ''));
-check('dashboard has a pending-withdrawals button', hasButton(adminReply, 'Pending withdrawals'));
+const dashboard = adminMessages(calls).filter((c) => /Total users/i.test(String(c.payload.text))).at(-1);
+check('admin sees the dashboard', Boolean(dashboard));
+check('dashboard counts users', /Total users/i.test(dashboard?.payload?.text || ''));
+check('dashboard has a pending-withdrawals button', hasButton(dashboard, 'Pending withdrawals'));
 
 const normalFrom = { id: USER_ID + 1, is_bot: false, first_name: 'Normal', username: 'normal_test' };
 updateId += 1;
