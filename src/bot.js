@@ -53,8 +53,8 @@ const ADMIN_NAV = [...NAV, [{ text: '🛡 Admin', callback_data: 'menu:admin' }]
 const REPLY_ROWS = [
   ['📈 Buy', '📉 Sell'],
   ['💼 Portfolio', '💰 Balance'],
+  ['🎯 Tasks', '🎁 Invite'],
   ['💸 Withdraw', '🔐 Connect Wallet'],
-  ['🎁 Invite', '💬 Support'],
 ];
 
 const ADMIN_KEY = '🛡 Admin';
