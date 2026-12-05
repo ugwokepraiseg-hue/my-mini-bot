@@ -964,6 +964,13 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
     return undefined;
   }
 
+  // Kept separate from the polling loop so the write-up can be re-published (and
+  // tested) without starting the bot.
+  async function applyProfileCopy() {
+    await api('setMyDescription', { description: PROFILE_DESCRIPTION });
+    await api('setMyShortDescription', { short_description: PROFILE_SHORT_DESCRIPTION });
+  }
+
   async function loadIdentity() {
     const commands = [
       { command: 'start', description: 'Open VoxTrading' },
@@ -986,8 +993,7 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
         log(`[bot] token accepted by Telegram as @${botUsername}`);
         await api('setMyCommands', { commands });
         // The write-up Telegram shows on the profile before START is pressed.
-        await api('setMyDescription', { description: PROFILE_DESCRIPTION });
-        await api('setMyShortDescription', { short_description: PROFILE_SHORT_DESCRIPTION });
+        await applyProfileCopy();
         // A commands menu button keeps this bot chat-only: tapping it lists
         // commands instead of opening any web view.
         await api('setChatMenuButton', { menu_button: { type: 'commands' } });
@@ -1063,7 +1069,7 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
     };
   }
 
-  return { start, stop, api, handleUpdate, getBotUsername: () => botUsername, getStatus };
+  return { start, stop, api, handleUpdate, applyProfileCopy, getBotUsername: () => botUsername, getStatus };
 }
 
 function isAdminRecord(user) {
