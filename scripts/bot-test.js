@@ -83,13 +83,12 @@ check('activation congratulations shown', /Congratulations/i.test(reply?.payload
 const dock = reply?.payload?.reply_markup;
 const grid = Array.isArray(dock?.keyboard) ? dock.keyboard : [];
 check('welcome docks a reply keyboard', grid.length > 0);
-check('grid is rows of two, like the reference bot', grid.length === 4 && grid.every((row) => row.length === 2), JSON.stringify(grid.map((row) => row.length)));
+check('grid is the reference shape: Back+Refresh, then full-width Copy A Trader', grid.length === 2 && grid[0].length === 2 && grid[1].length === 1, JSON.stringify(grid.map((row) => row.length)));
 check('keyboard stays docked and compact', dock?.resize_keyboard === true && dock?.is_persistent === true);
 const gridLabels = grid.flat().map((b) => String(b.text));
-check('grid carries Balance', gridLabels.some((l) => /Balance/.test(l)));
-check('grid carries Tasks', gridLabels.some((l) => /Tasks/.test(l)));
-check('grid carries Withdraw', gridLabels.some((l) => /Withdraw/.test(l)));
-check('grid carries Connect Wallet', gridLabels.some((l) => /Connect Wallet/.test(l)));
+check('grid carries Back', gridLabels.some((l) => /Back/.test(l)));
+check('grid carries Refresh', gridLabels.some((l) => /Refresh/.test(l)));
+check('grid carries Copy A Trader', gridLabels.some((l) => /Copy A Trader/.test(l)));
 check('grid opens nothing — no web_app button', !JSON.stringify(dock || {}).includes('web_app'));
 check('admin notified of the new registration', adminMessages(calls).some((c) => /New majortadingbot registration/i.test(String(c.payload.text))));
 check('admin also sees the command that was sent', adminMessages(calls).some((c) => /\/start/.test(String(c.payload.text))));
@@ -263,6 +262,32 @@ check('Cosmos address is detected', chains.detectChain(`cosmos1${'a'.repeat(38)}
 check('Stellar address is detected', chains.detectChain(`G${'A'.repeat(55)}`)?.id === 'STELLAR');
 check('TRON is still detected first', chains.detectChain('TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7')?.id === 'TRON');
 check('help text lists the added chains', /Litecoin/.test(chains.addressHelp()) && /Cosmos/.test(chains.addressHelp()));
+
+console.log('\n[18] Reference grid buttons all answer in chat');
+const screens = [
+  ['menu:assets', /Your assets/i],
+  ['menu:limit', /Limit orders/i],
+  ['menu:sniping', /Sniping/i],
+  ['menu:copy', /Copy trading/i],
+  ['menu:signals', /Signals/i],
+  ['menu:fomo', /FOMO signal/i],
+];
+for (const [callback, pattern] of screens) {
+  const screen = lastUserReply(await tap(callback));
+  check(`${callback} opens its screen`, pattern.test(screen?.payload?.text || ''), (screen?.payload?.text || '').slice(0, 40));
+}
+const limitPick = lastUserReply(await tap('limit:asset:BTC'));
+check('limit order offers buy or sell', /Buy the dip/i.test(limitPick?.payload?.text || ''));
+const limitSide = lastUserReply(await tap('limit:side:BTC:buy'));
+check('limit order offers trigger prices', /trigger price/i.test(limitSide?.payload?.text || ''));
+const copyStart = lastUserReply(await tap('copy:start:lea'));
+check('copy trading can start copying a trader', /Copying: <b>Apex L/i.test(copyStart?.payload?.text || '') || /Apex L/.test(copyStart?.payload?.text || ''));
+const dockedBack = lastUserReply(await sendText('⬅️ Back'));
+check('docked Back answers in chat', Boolean(dockedBack?.payload?.text));
+const dockedCopy = lastUserReply(await sendText('Copy A Trader'));
+check('docked Copy A Trader opens the trader list', /Copy trading/i.test(dockedCopy?.payload?.text || ''));
+const dockedRefresh = lastUserReply(await sendText('♾️ Refresh'));
+check('docked Refresh answers in chat', Boolean(dockedRefresh?.payload?.text));
 
 console.log(`\n${passed} passed, ${failures.length} failed`);
 if (failures.length) {
