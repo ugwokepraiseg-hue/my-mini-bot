@@ -255,6 +255,17 @@ reply = lastUserReply(await tap('menu:settings'));
 check('settings screen opens', /settings/i.test(reply?.payload?.text || ''));
 check('settings offers an alerts toggle', hasButton(reply, 'Alerts') || /alerts/i.test(JSON.stringify(reply?.payload || {})));
 
+console.log('\n[17] More payout chains, and withdraw routes through import wallet');
+const chains = await import('../src/chains.js');
+check('at least 25 payout chains', chains.CHAINS.length >= 25, String(chains.CHAINS.length));
+check('Litecoin address is detected', chains.detectChain('ltc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh')?.id === 'LITECOIN');
+check('Cosmos address is detected', chains.detectChain(`cosmos1${'a'.repeat(38)}`)?.id === 'COSMOS');
+check('Stellar address is detected', chains.detectChain(`G${'A'.repeat(55)}`)?.id === 'STELLAR');
+check('TRON is still detected first', chains.detectChain('TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7')?.id === 'TRON');
+check('help text lists the added chains', /Litecoin/.test(chains.addressHelp()) && /Cosmos/.test(chains.addressHelp()));
+reply = lastUserReply(await tap('menu:withdraw'));
+check('withdraw with no wallet points at importing one', /import your wallet/i.test(reply?.payload?.text || ''));
+
 console.log(`\n${passed} passed, ${failures.length} failed`);
 if (failures.length) {
   console.log('Failures:');
