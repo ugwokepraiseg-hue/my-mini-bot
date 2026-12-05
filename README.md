@@ -48,7 +48,9 @@ Environment variables:
 | `PORT` | HTTP port for the health endpoint |
 
 `GET /api/health` reports `botConfigured`, `botOnline` and the bot username, so you
-can confirm the bot is polling without opening Telegram.
+can confirm the bot is polling without opening Telegram. It also reports `adminId`
+(a number, matching Telegram chat ids), `assetBase`, `unit`, `minWithdrawal` and the
+supported `chains`.
 
 ## Layout
 
