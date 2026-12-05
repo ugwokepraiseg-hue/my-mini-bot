@@ -141,7 +141,9 @@ function readJson(req, limit = 64 * 1024) {
   });
 }
 
-const GUEST_PATTERN = /^[A-Za-z0-9-]{8,64}$/;
+// Guest device ids are generated client-side as `g_<random>`; the underscore is
+// part of that format, so it must be allowed here.
+const GUEST_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
 
 function resolveIdentity(req, url) {
   const initData = String(req.headers['x-telegram-init-data'] || url.searchParams.get('initData') || '');
