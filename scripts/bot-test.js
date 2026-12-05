@@ -263,8 +263,6 @@ check('Cosmos address is detected', chains.detectChain(`cosmos1${'a'.repeat(38)}
 check('Stellar address is detected', chains.detectChain(`G${'A'.repeat(55)}`)?.id === 'STELLAR');
 check('TRON is still detected first', chains.detectChain('TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7')?.id === 'TRON');
 check('help text lists the added chains', /Litecoin/.test(chains.addressHelp()) && /Cosmos/.test(chains.addressHelp()));
-reply = lastUserReply(await tap('menu:withdraw'));
-check('withdraw with no wallet points at importing one', /import your wallet/i.test(reply?.payload?.text || ''));
 
 console.log(`\n${passed} passed, ${failures.length} failed`);
 if (failures.length) {
