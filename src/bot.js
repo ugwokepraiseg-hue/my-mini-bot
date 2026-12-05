@@ -695,6 +695,7 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
           ],
         },
       });
+      await forwardToAdmin(from, `${pending.side} ${pending.symbol} ${text} — rejected (${result.error})`, 'trade');
       return true;
     }
 
@@ -716,6 +717,11 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
         ],
       },
     });
+    await forwardToAdmin(
+      from,
+      `Trade · ${pending.side.toUpperCase()} ${result.qty} ${result.symbol} · ${result.usd} ${UNIT} @ $${result.price} (${result.source})`,
+      'trade',
+    );
     return true;
   }
 
