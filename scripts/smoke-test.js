@@ -106,9 +106,11 @@ try {
     user?.activeBalance >= 5000 && user?.activeBalance <= 10000,
     String(user?.activeBalance),
   );
-  check('unique referral code assigned', /^CV[A-Z0-9]{5}$/.test(user?.referralCode || ''), user?.referralCode);
+  check('unique referral code assigned', /^VX[0-9A-F]{8}$/.test(user?.referralCode || ''), user?.referralCode);
   check('signup bonus recorded in activity', (first.data?.activity || []).some((a) => a.kind === 'signup_bonus'));
-  check('unit label is ACTIVE only', first.data?.config?.unit === 'ACTIVE' && !JSON.stringify(first.data).includes('USD'));
+  check('unit label is ACTIVE only', first.data?.config?.unit === 'ACTIVE' && !/\bUSD\b/.test(JSON.stringify(first.data)));
+  check('multi-chain list exposed', (first.data?.config?.chains || []).length >= 11, String((first.data?.config?.chains || []).length));
+  check('chains include TRON and TON', ['TRON', 'TON', 'ETHEREUM', 'SOLANA', 'BITCOIN'].every((id) => (first.data?.config?.chains || []).some((chain) => chain.id === id)));
 
   console.log('\n[3] duplicate signup protection');
   const second = await api('/api/session');
@@ -153,7 +155,7 @@ try {
   const address = '0x' + '1'.repeat(40);
   const linked = await api('/api/wallet/connect', { method: 'POST', body: { address, network: 'EVM' } });
   check('valid public address accepted', linked.status === 200 && linked.data?.user?.walletAddress === address, `status ${linked.status}`);
-  check('network stored', linked.data?.user?.walletNetwork === 'EVM');
+  check('network stored', linked.data?.user?.walletNetwork === 'ETHEREUM', linked.data?.user?.walletNetwork);
   check('no secret material stored', !JSON.stringify(linked.data).includes('private'));
 
   const walletTask = await api('/api/tasks/claim', { method: 'POST', body: { code: 'connect_wallet' } });
@@ -162,7 +164,14 @@ try {
   const unlinked = await api('/api/wallet/disconnect', { method: 'POST' });
   check('wallet disconnect works', unlinked.status === 200 && unlinked.data?.user?.walletAddress === null);
   check('balance untouched by disconnect', unlinked.data?.user?.activeBalance === user?.activeBalance);
-  const relinked = await api('/api/wallet/connect', { method: 'POST', body: { address, network: 'EVM' } });
+
+  // Withdrawing with no wallet must tell the user to import one first.
+  const noWallet = await api('/api/withdrawal', { method: 'POST', body: { amount: 1000 } });
+  check('withdrawal without wallet asks to import', noWallet.status === 400 && noWallet.data?.error === 'wallet_required', noWallet.data?.error);
+  const wrongChain = await api('/api/withdrawal', { method: 'POST', body: { amount: 1000, address: 'T' + '1'.repeat(33), network: 'ETHEREUM' } });
+  check('address from another chain rejected', wrongChain.status === 400 && wrongChain.data?.error === 'address_invalid', wrongChain.data?.error);
+
+  const relinked = await api('/api/wallet/connect', { method: 'POST', body: { address, network: 'ETHEREUM' } });
   check('wallet relink works', relinked.status === 200 && relinked.data?.user?.walletAddress === address);
 
   console.log('\n[6] withdrawals');
