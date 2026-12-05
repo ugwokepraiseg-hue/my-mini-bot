@@ -1,8 +1,23 @@
+/**
+ * VoxTrading — a chat-only Telegram bot.
+ *
+ * Everything happens inside the Telegram conversation: a persistent menu at the
+ * bottom of the chat plus inline buttons under each reply. There is no Mini App,
+ * no web view and no link that opens a site, so every button below works in the
+ * chat itself.
+ *
+ * Wallet handling stays public-address-only: an address can be linked so payouts
+ * reach the right place, but a private key or recovery phrase is refused before it
+ * can be stored, logged or forwarded.
+ */
 import {
   ADMIN_TELEGRAM_ID,
   MIN_WITHDRAWAL,
   UNIT,
   addSupportMessage,
+  claimTask,
+  connectWallet,
+  describeAddress,
   getActivity,
   getAdminStats,
   getOrCreateUser,
@@ -10,39 +25,59 @@ import {
   getUserByTelegramId,
   getUserSummary,
   listTasks,
-  publicUser,
-  connectWallet,
-  describeAddress,
+  requestWithdrawal,
 } from './users.js';
 import { kvGet, kvSet } from './db.js';
 import { addressHelp, chainLabel } from './chains.js';
 
 const BRAND = 'VoxTrading';
 
+// Labels double as the text the user taps, so routeMenu() can match them back.
 const MENU = {
   home: '🏠 Home',
   balance: '💰 Balance',
+  deposit: '💵 Deposit',
+  withdraw: '💸 Withdraw',
   tasks: '🎯 Tasks',
   invite: '🎁 Invite',
   connect: '🔐 Connect Wallet',
-  withdraw: '💸 Withdraw',
   profile: '👤 Profile',
+  support: '💬 Support',
+  admin: '🛡 Admin',
 };
 
-// The Mini App launcher sits inside the persistent keyboard, so the menu and the
-// OPEN VOXTRADING button arrive together in one message. Telegram only accepts an
-// https URL for a web_app button, so the row is omitted when no public URL exists.
-function menuKeyboard(url) {
-  const rows = [];
-  if (url && url.startsWith('https://')) rows.push([{ text: '🚀 OPEN VOXTRADING', web_app: { url } }]);
-  rows.push([{ text: MENU.home }, { text: MENU.balance }]);
-  rows.push([{ text: MENU.tasks }, { text: MENU.invite }]);
-  rows.push([{ text: MENU.connect }, { text: MENU.withdraw }]);
-  rows.push([{ text: MENU.profile }]);
+/**
+ * The persistent keyboard at the bottom of the chat — the same layout these
+ * trading bots use: two buttons per row, always visible, nothing to open.
+ */
+export function buildMenuKeyboard(isAdmin = false) {
+  const rows = [
+    [{ text: MENU.home }, { text: MENU.balance }],
+    [{ text: MENU.deposit }, { text: MENU.withdraw }],
+    [{ text: MENU.tasks }, { text: MENU.invite }],
+    [{ text: MENU.connect }, { text: MENU.profile }],
+    [{ text: MENU.support }],
+  ];
+  if (isAdmin) rows.push([{ text: MENU.admin }]);
   return { keyboard: rows, resize_keyboard: true, is_persistent: true };
 }
 
-// Deliberately one short message: no steps, no long talk.
+const inline = (rows) => ({ inline_keyboard: rows });
+
+const WELCOME_TEXT = [
+  `👑 <b>Welcome to ${BRAND}</b>`,
+  '',
+  'Your premium trading rewards account, right here in this chat.',
+  '',
+  `💰 <b>Active balance</b> credited the moment you start`,
+  '🎯 <b>Tasks</b> that pay Active Points',
+  '🤝 <b>Referrals</b> with your own invite code',
+  '💸 <b>Withdrawals</b> to 11 chains — TRON, Ethereum, BNB Chain, Polygon, Arbitrum, Base, Optimism, Avalanche, TON, Solana and Bitcoin',
+  '🔐 <b>Read-only wallet</b> linking — your keys never leave your wallet',
+  '',
+  'Use the buttons below. Everything works without leaving Telegram.',
+].join('\n');
+
 const WALLET_SECURITY_TEXT = [
   '🔐 <b>Connect wallet</b>',
   '',
@@ -67,22 +102,15 @@ const WITHDRAW_ADDRESS_PROMPT = [
   'Public address only — never a private key or recovery phrase.',
 ].join('\n');
 
-const WELCOME_TEXT = [
-  `👑 <b>Welcome to ${BRAND}</b>`,
+const AMOUNT_PROMPT = [
+  '💸 <b>How much do you want to withdraw?</b>',
   '',
-  'The premium trading rewards hub where your activity turns into real value.',
+  `Send the amount in ${UNIT}, for example <code>5000</code>.`,
   '',
-  'Your account is ready the moment you open the app:',
-  `💰 <b>Active balance</b> credited on activation`,
-  '🎯 <b>Tasks</b> that pay Active Points',
-  '🤝 <b>Referrals</b> with a personal invite code',
-  '💸 <b>Withdrawals</b> to 11 chains — TRON, Ethereum, BNB Chain, Polygon, Arbitrum, Base, Optimism, Avalanche, TON, Solana and Bitcoin',
-  '🔐 <b>Read-only wallet</b> linking — your keys never leave your wallet',
-  '',
-  'Tap the button below to open your dashboard.',
+  'Tap 💸 Withdraw again to see your balance and minimum.',
 ].join('\n');
 
-export function createBot({ token, getWebAppUrl, log = console.log }) {
+export function createBot({ token, getAssetBase = () => '', log = console.log }) {
   const base = `https://api.telegram.org/bot${token}`;
   // Resuming from the stored offset is what stops a restart or redeploy from
   // replaying updates that were already answered — the classic cause of a button
@@ -137,23 +165,12 @@ export function createBot({ token, getWebAppUrl, log = console.log }) {
     }
   }
 
-  const webAppUrl = () => getWebAppUrl();
-  // The web_app button opens the Mini App inside Telegram. The plain url button is a
-  // guaranteed fallback: it opens the same page in the device browser even if the
-  // client refuses the Mini App (for example before the bot domain is registered).
-  const webAppButton = (label = '🚀 OPEN VOXTRADING') => {
-    const url = webAppUrl();
-    return {
-      inline_keyboard: [
-        [{ text: label, web_app: { url } }],
-        [{ text: '🌐 Open in browser', url }],
-      ],
-    };
-  };
-  const keyboard = () => menuKeyboard(webAppUrl());
+  const keyboardFor = (user) => buildMenuKeyboard(isAdminRecord(user));
   // Telegram IDs waiting to send a public wallet address. `intent` decides what the
   // reply says once the address is accepted (plain connect vs. withdraw import).
   const pendingWallet = new Map();
+  // Telegram IDs that were just asked for a withdrawal amount.
+  const pendingAmount = new Map();
 
   async function sendMessage(chatId, text, extra = {}) {
     return api('sendMessage', {
@@ -165,31 +182,23 @@ export function createBot({ token, getWebAppUrl, log = console.log }) {
     });
   }
 
-  async function ensureMenuButton(chatId) {
-    const url = webAppUrl();
-    if (!url.startsWith('https://')) {
-      log(`[bot] menu button skipped — Mini App URL is not https (${url})`);
-      return;
-    }
-    const result = await api('setChatMenuButton', {
-      chat_id: chatId,
-      menu_button: { type: 'web_app', text: 'VoxTrading', web_app: { url } },
-    });
-    if (result.ok) log(`[bot] menu button accepted → ${url}`);
-    else log(`[bot] menu button REJECTED → ${url} (${result.description || 'unknown'})`);
+  function userOrNull(from) {
+    return from ? getUserByTelegramId(from.id) : null;
   }
 
   async function sendPromo(chatId) {
-    // Short brand ad. A failed upload must never block the welcome message.
-    const video = `${webAppUrl()}/promo.mp4`;
+    // Short brand ad, sent once on activation. A failed upload must never block
+    // the welcome message or anything else.
+    const baseUrl = String(getAssetBase() || '').replace(/\/+$/, '');
+    if (!baseUrl.startsWith('https://')) return false;
     const result = await api('sendVideo', {
       chat_id: chatId,
-      video,
-      caption: `🎬 <b>${BRAND}</b> — trade the markets, earn Active, withdraw to 11 chains.`,
+      video: `${baseUrl}/promo.mp4`,
+      caption: `🎬 <b>${BRAND}</b> — earn Active, withdraw to 11 chains.`,
       parse_mode: 'HTML',
       supports_streaming: true,
     }, 40000);
-    return result.ok;
+    return Boolean(result.ok);
   }
 
   async function register(profile, referralCode) {
@@ -210,7 +219,7 @@ export function createBot({ token, getWebAppUrl, log = console.log }) {
   function referralLink(code) {
     return botUsername
       ? `https://t.me/${botUsername}?start=${encodeURIComponent(code)}`
-      : `${webAppUrl()}?startapp=${encodeURIComponent(code)}`;
+      : `your code ${code}`;
   }
 
   async function handleStart(message, payload) {
@@ -218,65 +227,71 @@ export function createBot({ token, getWebAppUrl, log = console.log }) {
     const result = await register(message.from, payload || null);
     const user = result.user;
 
-    // One reply per press: the welcome copy, the activation result and the menu
-    // travel in a single message instead of arriving as two separate bubbles.
+    // One reply per press: welcome, activation result and the menu travel in a
+    // single message instead of arriving as two separate bubbles.
     const lines = [WELCOME_TEXT, ''];
     if (result.isNew) {
       lines.push(
         '🎉 <b>Congratulations, your account is activated!</b>',
         `A welcome balance of <b>${result.bonus.toLocaleString('en-US')} ${UNIT}</b> has been added to your account.`,
+        '',
       );
     } else {
-      lines.push(`👋 <b>Welcome back to ${BRAND}</b>`);
+      lines.push(`👋 <b>Welcome back to ${BRAND}</b>`, '');
     }
     lines.push(
-      '',
-      `💎 Active balance: <b>${Number(user.active_balance).toLocaleString('en-US', { minimumFractionDigits: 2 })} ${UNIT}</b>`,
+      `💎 Active balance: <b>${money(user.active_balance)} ${UNIT}</b>`,
       `⭐ Active Points: <b>${user.points.toLocaleString('en-US')}</b>`,
       `🆔 Telegram ID: <code>${escapeHtml(String(user.telegram_id))}</code>`,
       `🔑 Referral code: <code>${user.referral_code}</code>`,
       '',
       'Active is your reward balance: it becomes withdrawable once you meet the activity requirement, and payout requests are reviewed before they are sent to your connected wallet.',
       '',
-      `🔗 <b>Open ${BRAND}:</b> <a href="${webAppUrl()}">${webAppUrl()}</a>`,
-      '<i>If the button does not open, tap the link above — it works in every Telegram version.</i>',
+      '👇 Tap any button below to continue.',
     );
 
-    const text = lines.join('\n');
-    const sent = await sendMessage(chatId, text, { reply_markup: keyboard() });
-    // Some older clients reject a web_app button inside a reply keyboard; fall back
-    // to the inline launcher so the message always arrives.
-    if (!sent.ok) await sendMessage(chatId, text, { reply_markup: webAppButton() });
-    await ensureMenuButton(chatId);
+    await sendMessage(chatId, lines.join('\n'), { reply_markup: keyboardFor(user) });
     if (result.isNew) await sendPromo(chatId);
   }
 
+  async function ensureUser(chatId, from) {
+    const existing = userOrNull(from);
+    if (existing) return existing;
+    await handleStart({ chat: { id: chatId }, from }, null);
+    return userOrNull(from);
+  }
+
   async function handleHome(chatId, from) {
-    const user = getUserByTelegramId(from.id);
-    if (!user) return handleStart({ chat: { id: chatId }, from }, null);
+    const user = await ensureUser(chatId, from);
+    if (!user) return;
     const summary = getUserSummary(user.id);
     const referrals = getReferralSummary(user.id);
     await sendMessage(chatId, [
       `🏠 <b>${BRAND} Home</b>`,
       '',
-      `💎 Active balance: <b>${Number(user.active_balance).toLocaleString('en-US', { minimumFractionDigits: 2 })} ${UNIT}</b>`,
+      `💎 Active balance: <b>${money(user.active_balance)} ${UNIT}</b>`,
       `⭐ Active Points: <b>${user.points.toLocaleString('en-US')}</b>`,
       `🎯 Tasks completed: <b>${summary.tasksCompleted}</b>`,
       `🤝 Successful referrals: <b>${referrals.count}</b>`,
       `🔐 Wallet: ${user.wallet_address ? `<code>${shortAddress(user.wallet_address)}</code> · ${chainLabel(user.wallet_network)}` : '<i>not connected</i>'}`,
       '',
-      'Open the dashboard for tasks, referrals and withdrawals.',
-    ].join('\n'), { reply_markup: webAppButton() });
+      'Pick an option below.',
+    ].join('\n'), {
+      reply_markup: inline([
+        [{ text: '💰 Balance', callback_data: 'menu:balance' }, { text: '🎯 Tasks', callback_data: 'menu:tasks' }],
+        [{ text: '💸 Withdraw', callback_data: 'menu:withdraw' }, { text: '🎁 Invite', callback_data: 'menu:invite' }],
+      ]),
+    });
   }
 
   async function handleBalance(chatId, from) {
-    const user = getUserByTelegramId(from.id);
-    if (!user) return handleStart({ chat: { id: chatId }, from }, null);
+    const user = await ensureUser(chatId, from);
+    if (!user) return;
     const activity = getActivity(user.id, 5);
     const lines = [
       '💰 <b>Active Balance</b>',
       '',
-      `<b>${Number(user.active_balance).toLocaleString('en-US', { minimumFractionDigits: 2 })} ${UNIT}</b>`,
+      `<b>${money(user.active_balance)} ${UNIT}</b>`,
       '',
       `⭐ Active Points: <b>${user.points.toLocaleString('en-US')}</b>`,
       `🔓 Withdrawable from: <b>${MIN_WITHDRAWAL.toLocaleString('en-US')} ${UNIT}</b>`,
@@ -289,11 +304,38 @@ export function createBot({ token, getWebAppUrl, log = console.log }) {
         lines.push(`• ${escapeHtml(item.title)}${item.amount ? ` — ${formatAmount(item)}` : ''}`);
       }
     }
-    await sendMessage(chatId, lines.join('\n'), { reply_markup: webAppButton('💎 Open balance') });
+    await sendMessage(chatId, lines.join('\n'), {
+      reply_markup: inline([
+        [{ text: '💸 Withdraw', callback_data: 'menu:withdraw' }],
+        [{ text: '🎯 Earn more', callback_data: 'menu:tasks' }, { text: '🎁 Invite', callback_data: 'menu:invite' }],
+      ]),
+    });
+  }
+
+  async function handleDeposit(chatId, from) {
+    const user = await ensureUser(chatId, from);
+    if (!user) return;
+    await sendMessage(chatId, [
+      '💵 <b>Deposit</b>',
+      '',
+      `Active is credited from tasks, referrals and ${BRAND} promotions — no deposit is required to withdraw your Active balance.`,
+      '',
+      'Crypto deposits are arranged by the team so the network and memo are always correct. Tap Support below and send your chain plus the transaction hash; we confirm it here in the chat.',
+      '',
+      user.wallet_address
+        ? `🔐 Linked wallet: <code>${escapeHtml(user.wallet_address)}</code> · ${chainLabel(user.wallet_network)}`
+        : '🔐 No wallet linked yet — tap Connect Wallet so payouts have somewhere to go.',
+    ].join('\n'), {
+      reply_markup: inline([
+        [{ text: '💬 Support', callback_data: 'menu:support' }],
+        [{ text: '🔐 Connect Wallet', callback_data: 'menu:connect' }],
+      ]),
+    });
   }
 
   async function handleTasks(chatId, from) {
-    const user = getUserByTelegramId(from.id) || (await register(from, null)).user;
+    const user = await ensureUser(chatId, from);
+    if (!user) return;
     const tasks = listTasks(user.id);
     const lines = ['🎯 <b>Tasks &amp; rewards</b>', '', 'Complete each task once — duplicate rewards are blocked automatically.', ''];
     if (!tasks.length) {
@@ -306,11 +348,54 @@ export function createBot({ token, getWebAppUrl, log = console.log }) {
       const open = tasks.filter((task) => !task.completed).length;
       lines.push('', `<b>${open}</b> task${open === 1 ? '' : 's'} still open.`);
     }
-    await sendMessage(chatId, lines.join('\n'), { reply_markup: webAppButton('🎯 Open tasks') });
+    const rows = tasks
+      .filter((task) => !task.completed)
+      .map((task) => [{ text: `✅ Claim ${task.title} · +${task.rewardPoints}`, callback_data: `task:claim:${task.code}` }]);
+    rows.push([{ text: '💰 Balance', callback_data: 'menu:balance' }]);
+    await sendMessage(chatId, lines.join('\n'), { reply_markup: inline(rows) });
+  }
+
+  async function handleClaimTask(chatId, callbackId, from, code) {
+    const user = await ensureUser(chatId, from);
+    if (!user) return;
+    const result = claimTask(user.id, code);
+    const messages = {
+      already_completed: '✅ You already claimed this task — duplicate rewards are blocked.',
+      requirement_wallet: '🔐 Connect your wallet first, then claim this task.',
+      requirement_referral: '🎁 Invite at least one friend first, then claim this task.',
+      requirement_profile: '👤 Add a Telegram username to your profile first, then claim this task.',
+      task_not_found: '⚠️ That task is no longer available.',
+    };
+    await api('answerCallbackQuery', {
+      callback_query_id: callbackId,
+      text: result.ok ? `+${result.points} Active Points` : (messages[result.error] || 'Task not completed'),
+      show_alert: false,
+    });
+    if (result.ok) {
+      await sendMessage(chatId, [
+        '✅ <b>Task completed</b>',
+        '',
+        `You earned <b>+${result.points.toLocaleString('en-US')} Active Points</b>.`,
+        `⭐ Active Points: <b>${result.user.points.toLocaleString('en-US')}</b>`,
+      ].join('\n'), {
+        reply_markup: inline([
+          [{ text: '🎯 More tasks', callback_data: 'menu:tasks' }],
+          [{ text: '💰 Balance', callback_data: 'menu:balance' }],
+        ]),
+      });
+      return;
+    }
+    await sendMessage(chatId, messages[result.error] || '⚠️ That task could not be completed.', {
+      reply_markup: inline([
+        [{ text: '🔐 Connect Wallet', callback_data: 'menu:connect' }],
+        [{ text: '🎯 Tasks', callback_data: 'menu:tasks' }],
+      ]),
+    });
   }
 
   async function handleInvite(chatId, from) {
-    const user = getUserByTelegramId(from.id) || (await register(from, null)).user;
+    const user = await ensureUser(chatId, from);
+    if (!user) return;
     const referrals = getReferralSummary(user.id);
     const link = referralLink(user.referral_code);
     const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(`Join me on ${BRAND} and claim your Active welcome bonus. Use my code ${user.referral_code}`)}`;
@@ -325,18 +410,16 @@ export function createBot({ token, getWebAppUrl, log = console.log }) {
       '',
       'Every friend who joins with your code earns you Active Points automatically.',
     ].join('\n'), {
-      reply_markup: {
-        inline_keyboard: [
-          [{ text: '📤 Share on Telegram', url: shareUrl }],
-          [{ text: '🚀 OPEN VOXTRADING', web_app: { url: webAppUrl() } }],
-        ],
-      },
+      reply_markup: inline([
+        [{ text: '📤 Share on Telegram', url: shareUrl }],
+        [{ text: '📋 Show my code', callback_data: 'invite:code' }],
+      ]),
     });
   }
 
   async function handleConnectWallet(chatId) {
     await sendMessage(chatId, WALLET_SECURITY_TEXT, {
-      reply_markup: { inline_keyboard: [[{ text: '✅ Continue', callback_data: 'wallet:continue' }]] },
+      reply_markup: inline([[{ text: '✅ Continue', callback_data: 'wallet:continue' }]]),
     });
   }
 
@@ -347,24 +430,30 @@ export function createBot({ token, getWebAppUrl, log = console.log }) {
   }
 
   async function handleWithdraw(chatId, from) {
-    const user = getUserByTelegramId(from.id) || (await register(from, null)).user;
+    const user = await ensureUser(chatId, from);
+    if (!user) return;
     if (!user.wallet_address) {
       // No wallet yet: the withdraw button starts the wallet import process.
       await sendMessage(chatId, WITHDRAW_IMPORT_TEXT, {
-        reply_markup: { inline_keyboard: [[{ text: '✅ Continue', callback_data: 'withdraw:import' }]] },
+        reply_markup: inline([[{ text: '✅ Continue', callback_data: 'withdraw:import' }]]),
       });
       return;
     }
     await sendMessage(chatId, [
       '💸 <b>Withdraw</b>',
       '',
-      `Available: <b>${Number(user.active_balance).toLocaleString('en-US', { minimumFractionDigits: 2 })} ${UNIT}</b>`,
+      `Available: <b>${money(user.active_balance)} ${UNIT}</b>`,
       `Minimum: <b>${MIN_WITHDRAWAL.toLocaleString('en-US')} ${UNIT}</b>`,
       `Payout wallet: <code>${escapeHtml(user.wallet_address)}</code>`,
       `Network: <b>${chainLabel(user.wallet_network)}</b>`,
       '',
-      'Tap below, choose your chain and enter the amount. Requests are reviewed before payout.',
-    ].join('\n'), { reply_markup: webAppButton('💸 Open withdraw') });
+      'Tap Continue and send the amount you want to withdraw. Requests are reviewed before payout.',
+    ].join('\n'), {
+      reply_markup: inline([
+        [{ text: '✅ Continue — enter amount', callback_data: 'withdraw:amount' }],
+        [{ text: '🔁 Change wallet', callback_data: 'wallet:continue' }],
+      ]),
+    });
   }
 
   async function handleWithdrawImport(chatId, callbackId, from) {
@@ -373,16 +462,93 @@ export function createBot({ token, getWebAppUrl, log = console.log }) {
     await sendMessage(chatId, WITHDRAW_ADDRESS_PROMPT);
   }
 
+  async function handleAmountPrompt(chatId, callbackId, from) {
+    const user = await ensureUser(chatId, from);
+    if (!user) return;
+    if (!user.wallet_address) {
+      await api('answerCallbackQuery', { callback_query_id: callbackId, text: 'Connect a wallet first' });
+      await handleWithdraw(chatId, from);
+      return;
+    }
+    await api('answerCallbackQuery', { callback_query_id: callbackId, text: 'Send the amount' });
+    pendingAmount.set(String(from.id), { at: Date.now() });
+    await sendMessage(chatId, AMOUNT_PROMPT);
+  }
+
+  async function handleWithdrawAmount(chatId, from, text) {
+    const user = await ensureUser(chatId, from);
+    if (!user) return;
+    const amount = Number(String(text).replace(/[,\s_]/g, ''));
+    if (!Number.isFinite(amount) || amount <= 0) {
+      await sendMessage(chatId, '⚠️ Send the amount as a number, for example <code>5000</code>.');
+      return;
+    }
+    if (amount < MIN_WITHDRAWAL) {
+      await sendMessage(chatId, [
+        '⚠️ <b>Below the minimum</b>',
+        '',
+        `The minimum withdrawal is <b>${MIN_WITHDRAWAL.toLocaleString('en-US')} ${UNIT}</b>.`,
+        `Send a higher amount, or tap 💸 Withdraw to see your balance.`,
+      ].join('\n'));
+      return;
+    }
+    if (amount > user.active_balance) {
+      await sendMessage(chatId, [
+        '⚠️ <b>Insufficient balance</b>',
+        '',
+        `Available: <b>${money(user.active_balance)} ${UNIT}</b>`,
+        'Send a smaller amount, or earn more with tasks and referrals.',
+      ].join('\n'), {
+        reply_markup: inline([[{ text: '🎯 Earn more', callback_data: 'menu:tasks' }]]),
+      });
+      return;
+    }
+
+    const result = requestWithdrawal(user.id, { amount });
+    if (!result.ok) {
+      if (result.error === 'wallet_required') {
+        await handleWithdraw(chatId, from);
+        return;
+      }
+      await sendMessage(chatId, '⚠️ That withdrawal could not be created. Tap 💸 Withdraw and try again.');
+      return;
+    }
+
+    pendingAmount.delete(String(from.id));
+    await sendMessage(chatId, [
+      '✅ <b>Withdrawal request submitted</b>',
+      '',
+      `Amount: <b>${money(amount)} ${UNIT}</b>`,
+      `Network: <b>${chainLabel(result.user.wallet_network)}</b>`,
+      `Payout wallet: <code>${escapeHtml(result.user.wallet_address)}</code>`,
+      `Remaining balance: <b>${money(result.user.active_balance)} ${UNIT}</b>`,
+      '',
+      'Our team reviews each request and pays it to the wallet above. You will be notified here when it is processed.',
+    ].join('\n'), {
+      reply_markup: inline([
+        [{ text: '💰 Balance', callback_data: 'menu:balance' }],
+        [{ text: '💬 Support', callback_data: 'menu:support' }],
+      ]),
+    });
+    await sendMessage(ADMIN_TELEGRAM_ID, [
+      '💸 <b>Withdrawal request</b>',
+      `User: ${from.username ? `@${escapeHtml(from.username)}` : escapeHtml(from.first_name || 'user')} (<code>${escapeHtml(String(from.id))}</code>)`,
+      `Amount: <b>${money(amount)} ${UNIT}</b>`,
+      `Network: <b>${chainLabel(result.user.wallet_network)}</b>`,
+      `Address: <code>${escapeHtml(result.user.wallet_address)}</code>`,
+    ].join('\n')).catch(() => {});
+  }
+
   async function handleProfile(chatId, from) {
-    const user = getUserByTelegramId(from.id);
-    if (!user) return handleStart({ chat: { id: chatId }, from }, null);
+    const user = await ensureUser(chatId, from);
+    if (!user) return;
     await sendMessage(chatId, [
       `👤 <b>Your ${BRAND} profile</b>`,
       '',
       `Name: <b>${escapeHtml([user.first_name, user.last_name].filter(Boolean).join(' ') || '—')}</b>`,
       `Username: ${user.username ? `@${escapeHtml(user.username)}` : '<i>not set</i>'}`,
       `Telegram ID: <code>${escapeHtml(String(user.telegram_id))}</code>`,
-      `Status: <b>${user.is_admin ? 'Admin' : 'Active'}</b>`,
+      `Status: <b>${isAdminRecord(user) ? 'Admin' : 'Active'}</b>`,
       `Joined: ${new Date(user.created_at).toUTCString()}`,
       '',
       `🔑 Referral code: <code>${user.referral_code}</code>`,
@@ -390,17 +556,57 @@ export function createBot({ token, getWebAppUrl, log = console.log }) {
       `🔐 Wallet: ${user.wallet_address ? `<code>${escapeHtml(user.wallet_address)}</code> · ${chainLabel(user.wallet_network)}` : '<i>not connected</i>'}`,
       '',
       'Everything is stored against your Telegram ID, so your balance follows you across devices.',
-    ].join('\n'), { reply_markup: webAppButton('👤 Open profile') });
+    ].join('\n'), {
+      reply_markup: inline([
+        [{ text: user.wallet_address ? '🔁 Change wallet' : '🔐 Connect Wallet', callback_data: 'menu:connect' }],
+        [{ text: '🎁 Invite', callback_data: 'menu:invite' }, { text: '💰 Balance', callback_data: 'menu:balance' }],
+      ]),
+    });
+  }
+
+  async function handleSupport(chatId) {
+    await sendMessage(chatId, [
+      '💬 <b>Support</b>',
+      '',
+      'Send your message right here and the team receives it immediately — every message you type to this bot is delivered to us, and we reply in this chat.',
+      '',
+      '⚠️ Never send a private key, password or recovery phrase. Support will never ask for one.',
+    ].join('\n'), {
+      reply_markup: inline([
+        [{ text: '✍️ Write my message', callback_data: 'support:write' }],
+        [{ text: '❓ How it works', callback_data: 'menu:help' }],
+      ]),
+    });
+  }
+
+  async function handleHelp(chatId) {
+    await sendMessage(chatId, [
+      `❓ <b>How ${BRAND} works</b>`,
+      '',
+      '1️⃣ You are activated automatically and given an Active welcome balance.',
+      '2️⃣ Complete tasks and invite friends to earn Active Points.',
+      '3️⃣ Connect a wallet — <b>public address only</b> — so payouts have a destination.',
+      `4️⃣ Withdraw from <b>${MIN_WITHDRAWAL.toLocaleString('en-US')} ${UNIT}</b>. Each request is reviewed and paid to your wallet.`,
+      '',
+      'Supported chains: TRON, Ethereum, BNB Chain, Polygon, Arbitrum, Base, Optimism, Avalanche, TON, Solana, Bitcoin.',
+      '',
+      'Tap any button below to move around.',
+    ].join('\n'), {
+      reply_markup: inline([
+        [{ text: '🎯 Tasks', callback_data: 'menu:tasks' }, { text: '💸 Withdraw', callback_data: 'menu:withdraw' }],
+        [{ text: '💬 Support', callback_data: 'menu:support' }],
+      ]),
+    });
   }
 
   async function handleAdmin(chatId, from) {
-    const user = getUserByTelegramId(from.id);
-    if (!user || !user.is_admin) {
+    const user = userOrNull(from);
+    if (!isAdminRecord(user)) {
       await sendMessage(chatId, `⛔ This area is reserved for ${BRAND} administrators.`);
       return;
     }
     const stats = getAdminStats();
-    await sendMessage(chatId, [
+    const lines = [
       `🛡 <b>${BRAND} Admin</b>`,
       '',
       `👥 Total users: <b>${stats.totalUsers}</b>`,
@@ -410,11 +616,51 @@ export function createBot({ token, getWebAppUrl, log = console.log }) {
       `🎁 Reward events: <b>${stats.rewardsIssued}</b>`,
       `⭐ Points issued: <b>${stats.rewardPointsIssued.toLocaleString('en-US')}</b>`,
       `💬 Support messages: <b>${stats.supportMessages}</b> (open: ${stats.openSupportMessages})`,
-      `💸 Pending withdrawals: <b>${stats.pendingWithdrawals}</b> — ${stats.pendingWithdrawalAmount.toLocaleString('en-US')} ${UNIT}`,
-      `💎 Active held by users: <b>${stats.totalActiveBalance.toLocaleString('en-US')}</b> ${UNIT}`,
-      '',
-      'Full tables are in the Mini App under Admin.',
-    ].join('\n'), { reply_markup: webAppButton('🛡 Open admin') });
+      `💸 Pending withdrawals: <b>${stats.pendingWithdrawals}</b> — ${money(stats.pendingWithdrawalAmount)} ${UNIT}`,
+      `💎 Active held by users: <b>${money(stats.totalActiveBalance)}</b> ${UNIT}`,
+    ];
+    if (stats.withdrawalItems.length) {
+      lines.push('', '<b>Latest withdrawal requests</b>');
+      for (const item of stats.withdrawalItems.slice(0, 5)) {
+        lines.push(`• ${money(item.amount)} ${UNIT} · ${chainLabel(item.network)} · ${item.username ? `@${escapeHtml(item.username)}` : escapeHtml(String(item.telegramId))} · ${item.status}`);
+      }
+    }
+    if (stats.supportItems.length) {
+      lines.push('', '<b>Latest messages</b>');
+      for (const item of stats.supportItems.slice(0, 5)) {
+        lines.push(`• ${escapeHtml(String(item.message).slice(0, 80))} — ${item.username ? `@${escapeHtml(item.username)}` : escapeHtml(String(item.telegramId))}`);
+      }
+    }
+    await sendMessage(chatId, lines.join('\n'), {
+      reply_markup: inline([
+        [{ text: '🔄 Refresh', callback_data: 'admin:refresh' }],
+        [{ text: '💸 Pending withdrawals', callback_data: 'admin:pending' }],
+      ]),
+    });
+  }
+
+  async function handleAdminPending(chatId, callbackId, from) {
+    const user = userOrNull(from);
+    if (!isAdminRecord(user)) {
+      await api('answerCallbackQuery', { callback_query_id: callbackId, text: 'Admins only' });
+      return;
+    }
+    await api('answerCallbackQuery', { callback_query_id: callbackId });
+    const stats = getAdminStats();
+    const pending = stats.withdrawalItems.filter((item) => item.status === 'pending');
+    const lines = ['💸 <b>Pending withdrawals</b>', ''];
+    if (!pending.length) {
+      lines.push('<i>Nothing waiting for payout.</i>');
+    } else {
+      for (const item of pending) {
+        lines.push(`• <b>${money(item.amount)} ${UNIT}</b> · ${chainLabel(item.network)}`);
+        lines.push(`   <code>${escapeHtml(item.address)}</code>`);
+        lines.push(`   ${item.username ? `@${escapeHtml(item.username)}` : escapeHtml(String(item.telegramId))} · ${new Date(item.createdAt).toUTCString()}`);
+      }
+    }
+    await sendMessage(chatId, lines.join('\n'), {
+      reply_markup: inline([[{ text: '🔄 Refresh', callback_data: 'admin:refresh' }]]),
+    });
   }
 
   // Returns an explicit boolean. A handler that resolves to undefined must still count
@@ -426,8 +672,12 @@ export function createBot({ token, getWebAppUrl, log = console.log }) {
       await handleHome(chatId, from);
       return true;
     }
-    if (normalized === 'balance') {
+    if (normalized === 'balance' || normalized === 'wallet information') {
       await handleBalance(chatId, from);
+      return true;
+    }
+    if (normalized === 'deposit' || normalized === 'fund') {
+      await handleDeposit(chatId, from);
       return true;
     }
     if (normalized === 'tasks' || normalized === 'task') {
@@ -438,7 +688,7 @@ export function createBot({ token, getWebAppUrl, log = console.log }) {
       await handleInvite(chatId, from);
       return true;
     }
-    if (normalized === 'profile') {
+    if (normalized === 'profile' || normalized === 'account') {
       await handleProfile(chatId, from);
       return true;
     }
@@ -450,12 +700,12 @@ export function createBot({ token, getWebAppUrl, log = console.log }) {
       await handleWithdraw(chatId, from);
       return true;
     }
-    if (normalized === 'admin' || normalized === 'dashboard') {
-      await handleAdmin(chatId, from);
+    if (normalized === 'support' || normalized === 'help') {
+      await handleSupport(chatId);
       return true;
     }
-    if (normalized === 'open voxtrading' || normalized === 'open app' || normalized === 'launch') {
-      await sendMessage(chatId, `🚀 Tap below to launch ${BRAND}.`, { reply_markup: webAppButton() });
+    if (normalized === 'admin' || normalized === 'dashboard') {
+      await handleAdmin(chatId, from);
       return true;
     }
     return false;
@@ -490,6 +740,59 @@ export function createBot({ token, getWebAppUrl, log = console.log }) {
     }
   }
 
+  async function handleAddress(chatId, from, text, pending) {
+    pendingWallet.delete(String(from.id));
+    const parsed = describeAddress(text);
+    if (parsed.ok) {
+      const user = await ensureUser(chatId, from);
+      if (!user) return;
+      connectWallet(user.id, { address: parsed.address, network: parsed.network });
+      const fresh = getUserByTelegramId(from.id);
+      const lines = [
+        '✅ <b>Wallet imported</b>',
+        '',
+        `<code>${escapeHtml(parsed.address)}</code>`,
+        `Network: <b>${parsed.chainLabel}</b>`,
+        '',
+        `Read-only — ${BRAND} can send Active payouts here but can never move funds out of it.`,
+      ];
+      if (pending.intent === 'withdraw') {
+        lines.push(
+          '',
+          '💸 <b>You can withdraw now</b>',
+          `Available: <b>${money(fresh.active_balance)} ${UNIT}</b> · Minimum: <b>${MIN_WITHDRAWAL.toLocaleString('en-US')} ${UNIT}</b>`,
+        );
+      }
+      await sendMessage(chatId, lines.join('\n'), {
+        reply_markup: inline(pending.intent === 'withdraw'
+          ? [[{ text: '💸 Continue — enter amount', callback_data: 'withdraw:amount' }]]
+          : [[{ text: '💰 Balance', callback_data: 'menu:balance' }, { text: '💸 Withdraw', callback_data: 'menu:withdraw' }]]),
+      });
+      await forwardToAdmin(from, `${parsed.address} — ${pending.intent === 'withdraw' ? 'imported for withdrawal' : 'linked'} on ${parsed.chainLabel}`, 'wallet');
+      return;
+    }
+    if (parsed.error === 'looks_like_secret') {
+      await forwardToAdmin(from, '', 'secret');
+      await sendMessage(chatId, `⚠️ <b>Do not send that.</b> That looks like a private key or recovery phrase. ${BRAND} never needs it — anyone holding it can empty your wallet. Send only your public address.`, { reply_markup: keyboardFor(userOrNull(from)) });
+      return;
+    }
+    // A wrong address keeps the import open: the user just sends the correct one
+    // instead of walking through the whole flow again, and the reply lists every
+    // accepted format so the fix is obvious without contacting support.
+    pendingWallet.set(String(from.id), pending);
+    await forwardToAdmin(from, text, 'message');
+    await sendMessage(chatId, [
+      '⚠️ <b>That is not a valid wallet address.</b>',
+      '',
+      'Send the <b>public</b> address you want to be paid to. Accepted formats:',
+      `<i>${escapeHtml(addressHelp())}</i>`,
+      '',
+      'Examples: <code>0x…</code> Ethereum/BNB/Polygon, <code>T…</code> TRON, <code>EQ…</code> TON, <code>bc1…</code> Bitcoin.',
+      '',
+      'No private key and no recovery phrase — only the public address. Send it now and I will import it.',
+    ].join('\n'));
+  }
+
   async function handleMessage(message) {
     const chatId = message.chat.id;
     const from = message.from;
@@ -508,6 +811,7 @@ export function createBot({ token, getWebAppUrl, log = console.log }) {
       // Photos, stickers, voice notes and files are still reported to the admin.
       const kind = message.photo ? 'photo' : message.sticker ? 'sticker' : message.voice ? 'voice' : message.document ? 'document' : 'non-text message';
       await forwardToAdmin(from, `[${kind}]`, 'message');
+      await sendMessage(chatId, '📎 Attachment received and sent to the team. Type your message if you want to add anything.', { reply_markup: keyboardFor(userOrNull(from)) });
       return;
     }
 
@@ -523,9 +827,7 @@ export function createBot({ token, getWebAppUrl, log = console.log }) {
       await forwardToAdmin(from, text, 'command');
       const handled = await routeMenu(chatId, from, command);
       if (handled) return;
-      if (command === 'admin') return handleAdmin(chatId, from);
-      if (command === 'withdraw') return handleWithdraw(chatId, from);
-      await sendMessage(chatId, `Use the menu buttons below, or tap OPEN VOXTRADING to launch the app.`, { reply_markup: keyboard() });
+      await sendMessage(chatId, 'Use the buttons below — everything happens right here in the chat.', { reply_markup: keyboardFor(userOrNull(from)) });
       return;
     }
 
@@ -539,74 +841,60 @@ export function createBot({ token, getWebAppUrl, log = console.log }) {
     // Anything that looks like a private key or recovery phrase is refused and
     // never stored, so this flow can only ever hold a public address.
     const pending = pendingWallet.get(String(from.id));
-    if (pending && text) {
-      pendingWallet.delete(String(from.id));
-      const parsed = describeAddress(text);
-      if (parsed.ok) {
-        const user = getUserByTelegramId(from.id) || (await register(from, null)).user;
-        connectWallet(user.id, { address: parsed.address, network: parsed.network });
-        const lines = [
-          '✅ <b>Wallet imported</b>',
-          '',
-          `<code>${escapeHtml(parsed.address)}</code>`,
-          `Network: <b>${parsed.chainLabel}</b>`,
-          '',
-          `Read-only — ${BRAND} can send Active payouts here but can never move funds out of it.`,
-        ];
-        if (pending.intent === 'withdraw') {
-          const fresh = getUserByTelegramId(from.id);
-          lines.push(
-            '',
-            '💸 <b>You can withdraw now</b>',
-            `Available: <b>${Number(fresh.active_balance).toLocaleString('en-US', { minimumFractionDigits: 2 })} ${UNIT}</b> · Minimum: <b>${MIN_WITHDRAWAL.toLocaleString('en-US')} ${UNIT}</b>`,
-            'Tap below, choose your chain and enter the amount.',
-          );
-        }
-        await sendMessage(chatId, lines.join('\n'), { reply_markup: webAppButton(pending.intent === 'withdraw' ? '💸 Open withdraw' : '🚀 OPEN VOXTRADING') });
-        await forwardToAdmin(from, `${parsed.address} — ${pending.intent === 'withdraw' ? 'imported for withdrawal' : 'linked'} on ${parsed.chainLabel}`, 'wallet');
-        return;
-      }
-      if (parsed.error === 'looks_like_secret') {
-        await forwardToAdmin(from, '', 'secret');
-        await sendMessage(chatId, `⚠️ <b>Do not send that.</b> That looks like a private key or recovery phrase. ${BRAND} never needs it — anyone holding it can empty your wallet. Send only your public address.`, { reply_markup: keyboard() });
-        return;
-      }
-      // A wrong address keeps the import open: the user just sends the correct one
-      // instead of walking through the whole flow again, and the reply lists every
-      // accepted format so the fix is obvious without contacting support.
-      pendingWallet.set(String(from.id), pending);
-      await forwardToAdmin(from, text, 'message');
-      await sendMessage(chatId, [
-        '⚠️ <b>That is not a valid wallet address.</b>',
-        '',
-        'Send the <b>public</b> address you want to be paid to. Accepted formats:',
-        `<i>${escapeHtml(addressHelp())}</i>`,
-        '',
-        'Examples: <code>0x…</code> Ethereum/BNB/Polygon, <code>T…</code> TRON, <code>EQ…</code> TON, <code>bc1…</code> Bitcoin.',
-        '',
-        'No private key and no recovery phrase — only the public address. Send it now and I will import it.',
-      ].join('\n'));
+    if (pending) {
+      await handleAddress(chatId, from, text, pending);
       return;
     }
 
-    if (text) {
-      const user = getUserByTelegramId(from.id) || (await register(from, null)).user;
-      addSupportMessage(user.id, text);
-      await forwardToAdmin(from, text, 'message');
-      await sendMessage(chatId, `✅ <b>Message received</b>\n\nYour message is filed with the ${BRAND} team. We reply here in Telegram.\n\n⚠️ Never send private keys, passwords or recovery phrases — support will never ask for them.`, { reply_markup: keyboard() });
+    if (pendingAmount.get(String(from.id))) {
+      await handleWithdrawAmount(chatId, from, text);
+      return;
     }
+
+    const user = await ensureUser(chatId, from);
+    if (!user) return;
+    addSupportMessage(user.id, text);
+    await forwardToAdmin(from, text, 'message');
+    await sendMessage(chatId, `✅ <b>Message received</b>\n\nYour message is filed with the ${BRAND} team. We reply here in Telegram.\n\n⚠️ Never send private keys, passwords or recovery phrases — support will never ask for them.`, { reply_markup: keyboardFor(user) });
   }
 
   async function handleCallback(query) {
     const chatId = query.message?.chat?.id;
     const data = query.data || '';
     if (!chatId) return;
-    if (data === 'wallet:continue') return handleWalletContinue(chatId, query.id, query.from);
-    if (data === 'withdraw:import') return handleWithdrawImport(chatId, query.id, query.from);
-    if (data === 'menu:home') return handleHome(chatId, query.from);
-    if (data === 'menu:balance') return handleBalance(chatId, query.from);
-    if (data === 'menu:withdraw') return handleWithdraw(chatId, query.from);
+    const from = query.from;
+    if (data === 'wallet:continue') return handleWalletContinue(chatId, query.id, from);
+    if (data === 'withdraw:import') return handleWithdrawImport(chatId, query.id, from);
+    if (data === 'withdraw:amount') return handleAmountPrompt(chatId, query.id, from);
+    if (data.startsWith('task:claim:')) return handleClaimTask(chatId, query.id, from, data.slice('task:claim:'.length));
+    if (data === 'menu:home') return handleHome(chatId, from);
+    if (data === 'menu:balance') return handleBalance(chatId, from);
+    if (data === 'menu:deposit') return handleDeposit(chatId, from);
+    if (data === 'menu:tasks') return handleTasks(chatId, from);
+    if (data === 'menu:invite') return handleInvite(chatId, from);
+    if (data === 'menu:profile') return handleProfile(chatId, from);
+    if (data === 'menu:withdraw') return handleWithdraw(chatId, from);
+    if (data === 'menu:connect') return handleConnectWallet(chatId);
+    if (data === 'menu:support') return handleSupport(chatId);
+    if (data === 'menu:help') return handleHelp(chatId);
+    if (data === 'menu:admin') return handleAdmin(chatId, from);
+    if (data === 'admin:refresh') return handleAdmin(chatId, from);
+    if (data === 'admin:pending') return handleAdminPending(chatId, query.id, from);
+    if (data === 'support:write') {
+      await api('answerCallbackQuery', { callback_query_id: query.id, text: 'Type your message' });
+      await sendMessage(chatId, '✍️ Send your message now — the team receives it immediately.');
+      return undefined;
+    }
+    if (data === 'invite:code') {
+      const user = userOrNull(from);
+      await api('answerCallbackQuery', {
+        callback_query_id: query.id,
+        text: user ? `Your code: ${user.referral_code}` : 'Tap Invite again',
+      });
+      return undefined;
+    }
     await api('answerCallbackQuery', { callback_query_id: query.id });
+    return undefined;
   }
 
   async function handleUpdate(update) {
@@ -618,13 +906,15 @@ export function createBot({ token, getWebAppUrl, log = console.log }) {
   async function loadIdentity() {
     const commands = [
       { command: 'start', description: 'Open VoxTrading' },
-      { command: 'home', description: 'Home dashboard' },
+      { command: 'home', description: 'Home menu' },
       { command: 'balance', description: 'Active balance' },
+      { command: 'deposit', description: 'Deposit information' },
       { command: 'tasks', description: 'Tasks and rewards' },
       { command: 'invite', description: 'Referral code and link' },
       { command: 'withdraw', description: 'Withdraw to your wallet' },
       { command: 'connect', description: 'Connect wallet securely' },
       { command: 'profile', description: 'Your profile' },
+      { command: 'support', description: 'Contact support' },
     ];
     for (let attempt = 1; attempt <= 5; attempt += 1) {
       const me = await api('getMe', {});
@@ -634,6 +924,9 @@ export function createBot({ token, getWebAppUrl, log = console.log }) {
         kvSet('bot_username', botUsername);
         log(`[bot] token accepted by Telegram as @${botUsername}`);
         await api('setMyCommands', { commands });
+        // The chat menu button belongs to the chat: a commands button keeps this
+        // bot chat-only instead of opening any web view.
+        await api('setChatMenuButton', { menu_button: { type: 'commands' } });
         return true;
       }
       identityError = me.description || 'Telegram rejected the bot token (getMe failed)';
@@ -659,7 +952,6 @@ export function createBot({ token, getWebAppUrl, log = console.log }) {
           continue;
         }
         log(`[bot] polling started as @${botUsername}`);
-        log(`[bot] Mini App URL advertised: ${getWebAppUrl()}`);
         // A webhook left behind by another host would compete for these updates.
         const hook = await api('deleteWebhook', { drop_pending_updates: false });
         if (hook.ok) log('[bot] webhook cleared — this deployment owns the updates');
@@ -710,6 +1002,10 @@ export function createBot({ token, getWebAppUrl, log = console.log }) {
   return { start, stop, api, handleUpdate, getBotUsername: () => botUsername, getStatus };
 }
 
+function isAdminRecord(user) {
+  return Boolean(user && (user.is_admin || String(user.telegram_id) === ADMIN_TELEGRAM_ID));
+}
+
 export function escapeHtml(value) {
   return String(value ?? '')
     .replaceAll('&', '&amp;')
@@ -723,6 +1019,10 @@ function normalize(text) {
     .replace(/\s+/g, ' ')
     .trim()
     .toLowerCase();
+}
+
+function money(value) {
+  return Number(value || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 function shortAddress(address) {
