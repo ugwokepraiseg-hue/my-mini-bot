@@ -10,7 +10,7 @@
  */
 import { db, nowIso, transaction } from './db.js';
 import { UNIT, addActivity } from './users.js';
-import { getAsset } from './prices.js';
+import { getAsset, listAssets } from './prices.js';
 
 export const MIN_TRADE_USD = 10;
 
@@ -138,4 +138,88 @@ export function sell(user, symbol, amountUsd, quote) {
   });
 
   return { ok: true, symbol: asset.symbol, qty: units, price: quote.usd, usd, source: quote.source };
+}
+
+/**
+ * Limit orders queue a trade until the trigger price is reached. Nothing leaves
+ * the balance while the order waits, so a queued order can never strand funds.
+ */
+export function placeLimitOrder(user, { symbol, side, trigger, usd }) {
+  const asset = getAsset(symbol);
+  if (!asset) return { ok: false, error: 'asset_unknown' };
+  const kind = side === 'sell' ? 'sell' : 'buy';
+  const amount = cleanUsd(usd);
+  const price = Number(trigger);
+  if (!Number.isFinite(amount) || amount <= 0) return { ok: false, error: 'amount_invalid' };
+  if (amount < MIN_TRADE_USD) return { ok: false, error: 'amount_too_small' };
+  if (!Number.isFinite(price) || price <= 0) return { ok: false, error: 'trigger_invalid' };
+  if (kind === 'buy' && amount > user.active_balance) return { ok: false, error: 'insufficient_balance' };
+  if (kind === 'sell') {
+    const holding = getHolding(user.id, asset.symbol);
+    if (!holding || holding.qty <= 0) return { ok: false, error: 'insufficient_holding' };
+  }
+
+  const info = db.prepare('INSERT INTO limit_orders (user_id, side, symbol, trigger_price, usd, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(user.id, kind, asset.symbol, price, amount, 'open', nowIso());
+  return { ok: true, id: Number(info.lastInsertRowid), symbol: asset.symbol, side: kind, trigger: price, usd: amount };
+}
+
+export function listLimitOrders(userId) {
+  return db.prepare("SELECT * FROM limit_orders WHERE user_id = ? AND status = 'open' ORDER BY id DESC").all(userId);
+}
+
+export function cancelAllLimitOrders(userId) {
+  const info = db.prepare("UPDATE limit_orders SET status = 'cancelled' WHERE user_id = ? AND status = 'open'").run(userId);
+  return Number(info.changes ?? 0);
+}
+
+/** Fills any queued order whose trigger the current quote has reached. */
+export function fillLimitOrders(user, quotes = {}) {
+  const filled = [];
+  for (const order of listLimitOrders(user.id)) {
+    const quote = quotes[order.symbol];
+    if (!quote || !(quote.usd > 0)) continue;
+    const reached = order.side === 'buy' ? quote.usd <= order.trigger_price : quote.usd >= order.trigger_price;
+    if (!reached) continue;
+    const result = order.side === 'buy'
+      ? buy(user, order.symbol, order.usd, quote)
+      : sell(user, order.symbol, order.usd, quote);
+    if (!result.ok) continue;
+    db.prepare("UPDATE limit_orders SET status = 'filled', filled_at = ? WHERE id = ?").run(nowIso(), order.id);
+    filled.push({ id: order.id, ...result });
+  }
+  return filled;
+}
+
+export function listCopiedTraders(userId) {
+  return db.prepare("SELECT * FROM copy_trades WHERE user_id = ? AND status = 'active' ORDER BY id ASC").all(userId);
+}
+
+export function copyTrader(userId, trader) {
+  db.prepare("INSERT INTO copy_trades (user_id, trader, status, created_at) VALUES (?, ?, 'active', ?) ON CONFLICT(user_id, trader) DO UPDATE SET status = 'active'")
+    .run(userId, trader, nowIso());
+}
+
+export function stopCopyingTrader(userId, trader) {
+  db.prepare("UPDATE copy_trades SET status = 'stopped' WHERE user_id = ? AND trader = ?").run(userId, trader);
+}
+
+/**
+ * Signals are derived from the live 24h change only. When a quote is indicative
+ * there is no change data, so the signal says so instead of inventing momentum.
+ */
+export function computeSignals(quotes = {}) {
+  return listAssets().map((asset) => {
+    const quote = quotes[asset.symbol] ?? {};
+    const change = Number.isFinite(quote.change24h) ? quote.change24h : null;
+    const verdict = change == null ? 'nodata' : change >= 2 ? 'buy' : change <= -2 ? 'sell' : 'hold';
+    return {
+      symbol: asset.symbol,
+      name: asset.name,
+      emoji: asset.emoji,
+      price: quote.usd ?? 0,
+      change24h: change,
+      verdict,
+    };
+  });
 }
