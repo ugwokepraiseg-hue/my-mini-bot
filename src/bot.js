@@ -27,18 +27,23 @@ import {
 } from './users.js';
 import { kvGet, kvSet } from './db.js';
 import { addressHelp, chainLabel } from './chains.js';
+import { getAsset, getQuote, getQuotes, listAssets } from './prices.js';
+import { MIN_TRADE_USD, buy, getHolding, getOrders, portfolio, sell } from './trading.js';
 
-const BRAND = 'VoxTrading';
+const BRAND = 'majortadingbot';
 
 // Inline button sets. Each reply carries its own row, so the buttons that matter
 // for that reply sit directly under it.
 const NAV = [
   // Contextual row above the destinations, like the reference bot's Back/Refresh.
   [{ text: '⬅️ Back', callback_data: 'menu:home' }, { text: '♾️ Refresh', callback_data: 'menu:refresh' }],
+  [{ text: '📈 Buy', callback_data: 'menu:buy' }, { text: '📉 Sell', callback_data: 'menu:sell' }],
+  [{ text: '💼 Portfolio', callback_data: 'menu:portfolio' }, { text: '📜 Orders', callback_data: 'menu:orders' }],
   [{ text: '🏠 Home', callback_data: 'menu:home' }, { text: '💰 Balance', callback_data: 'menu:balance' }],
   [{ text: '🎯 Tasks', callback_data: 'menu:tasks' }, { text: '🎁 Invite', callback_data: 'menu:invite' }],
   [{ text: '💸 Withdraw', callback_data: 'menu:withdraw' }, { text: '🔐 Connect Wallet', callback_data: 'menu:connect' }],
-  [{ text: '👤 Profile', callback_data: 'menu:profile' }, { text: '💬 Support', callback_data: 'menu:support' }],
+  [{ text: '⚙️ Settings', callback_data: 'menu:settings' }, { text: '👤 Profile', callback_data: 'menu:profile' }],
+  [{ text: '💬 Support', callback_data: 'menu:support' }],
 ];
 
 const ADMIN_NAV = [...NAV, [{ text: '🛡 Admin', callback_data: 'menu:admin' }]];
@@ -46,10 +51,10 @@ const ADMIN_NAV = [...NAV, [{ text: '🛡 Admin', callback_data: 'menu:admin' }]
 // The docked grid under the chat: four rows of two, the same shape as the
 // reference bot, but carrying this bot's own destinations.
 const REPLY_ROWS = [
-  ['💰 Balance', '🎯 Tasks'],
-  ['🎁 Invite', '💸 Withdraw'],
-  ['🔐 Connect Wallet', '👤 Profile'],
-  ['💬 Support', '🏠 Home'],
+  ['📈 Buy', '📉 Sell'],
+  ['💼 Portfolio', '💰 Balance'],
+  ['💸 Withdraw', '🔐 Connect Wallet'],
+  ['🎁 Invite', '💬 Support'],
 ];
 
 const ADMIN_KEY = '🛡 Admin';
@@ -60,6 +65,7 @@ const PROFILE_DESCRIPTION = [
   'Your premium trading rewards account, right here in this chat.',
   '',
   '💰 Active balance credited the moment you start',
+  '📈 Buy and sell 9 assets at quoted prices, right in the chat',
   '🎯 Tasks that pay Active Points',
   '🤝 Referrals with your own invite code',
   '💸 Withdrawals to 11 chains — TRON, Ethereum, BNB Chain, Polygon, Arbitrum, Base, Optimism, Avalanche, TON, Solana and Bitcoin',
@@ -68,7 +74,7 @@ const PROFILE_DESCRIPTION = [
   'Tap START to open your account.',
 ].join('\n');
 
-const PROFILE_SHORT_DESCRIPTION = 'VoxTrading — Active rewards in chat. Balance, tasks, referrals and withdrawals to 11 chains.';
+const PROFILE_SHORT_DESCRIPTION = 'majortadingbot — buy, sell and track 9 assets in chat. Balance, tasks, referrals and withdrawals to 11 chains.';
 
 const WELCOME_TEXT = [
   `👑 <b>Welcome to ${BRAND}</b>`,
@@ -76,6 +82,7 @@ const WELCOME_TEXT = [
   'Your premium trading rewards account, right here in this chat.',
   '',
   `💰 <b>Active balance</b> credited the moment you start`,
+  '📈 <b>Buy, sell and track</b> 9 assets at quoted prices',
   '🎯 <b>Tasks</b> that pay Active Points',
   '🤝 <b>Referrals</b> with your own invite code',
   '💸 <b>Withdrawals</b> to 11 chains — TRON, Ethereum, BNB Chain, Polygon, Arbitrum, Base, Optimism, Avalanche, TON, Solana and Bitcoin',
@@ -172,6 +179,8 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
   const pendingWallet = new Map();
   // Telegram IDs that were just asked for a withdrawal amount.
   const pendingAmount = new Map();
+  // Telegram IDs mid-way through a trade: which side, which asset.
+  const pendingTrade = new Map();
 
   async function sendMessage(chatId, text, extra = {}) {
     return api('sendMessage', {
@@ -203,6 +212,9 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
     [ADMIN_KEY]: handleAdmin,
     '🏠 Home': handleHome,
     '💰 Balance': handleBalance,
+    '📈 Buy': handleBuy,
+    '📉 Sell': handleSell,
+    '💼 Portfolio': handlePortfolio,
     '🎯 Tasks': handleTasks,
     '🎁 Invite': handleInvite,
     '💸 Withdraw': handleWithdraw,
@@ -579,6 +591,216 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
     ].join('\n')).catch(() => {});
   }
 
+  // ---- Trading desk -------------------------------------------------------
+  // Prices carry their source, so a reply can always say whether it is live.
+  function priceLabel(value) {
+    const amount = Number(value) || 0;
+    if (amount >= 1000) return amount.toLocaleString('en-US', { maximumFractionDigits: 2 });
+    if (amount >= 1) return amount.toFixed(2);
+    return amount.toPrecision(3);
+  }
+
+  function signedLabel(value) {
+    return `${value >= 0 ? '+' : '-'}${money(Math.abs(value))}`;
+  }
+
+  function quotesAreLive(quotes) {
+    return Object.values(quotes || {}).some((quote) => quote.source === 'live');
+  }
+
+  async function handleBuy(chatId, from) {
+    return handleAssetPicker(chatId, from, 'buy');
+  }
+
+  async function handleSell(chatId, from) {
+    return handleAssetPicker(chatId, from, 'sell');
+  }
+
+  async function handleAssetPicker(chatId, from, side) {
+    const user = await ensureUser(chatId, from);
+    if (!user) return;
+    const quotes = await getQuotes();
+    const assets = listAssets();
+    const rows = [];
+    for (let i = 0; i < assets.length; i += 2) {
+      rows.push(assets.slice(i, i + 2).map((asset) => ({
+        text: `${asset.emoji} ${asset.symbol} · $${priceLabel(quotes[asset.symbol]?.usd)}`,
+        callback_data: `trade:pick:${side}:${asset.symbol}`,
+      })));
+    }
+    rows.push([{ text: '💼 Portfolio', callback_data: 'menu:portfolio' }, { text: '📜 Orders', callback_data: 'menu:orders' }]);
+    rows.push([{ text: side === 'buy' ? '📉 Sell instead' : '📈 Buy instead', callback_data: `menu:${side === 'buy' ? 'sell' : 'buy'}` }]);
+    const valued = portfolio(user.id, quotes);
+    await sendMessage(chatId, [
+      side === 'buy' ? '📈 <b>Buy</b>' : '📉 <b>Sell</b>',
+      '',
+      `💎 Active balance: <b>${money(user.active_balance)} ${UNIT}</b>`,
+      `💼 Positions: <b>${money(valued.totalValue)} ${UNIT}</b>`,
+      `Minimum trade: <b>${MIN_TRADE_USD} ${UNIT}</b>`,
+      '',
+      `Prices are ${quotesAreLive(quotes) ? 'live from CoinGecko' : 'indicative — the live feed is unreachable right now'}.`,
+      `Tap an asset to ${side}.`,
+    ].join('\n'), { reply_markup: { inline_keyboard: rows } });
+  }
+
+  async function handleTradePick(chatId, callbackId, from, side, symbol) {
+    const user = await ensureUser(chatId, from);
+    if (!user) return;
+    const asset = getAsset(symbol);
+    const quote = asset ? await getQuote(asset.symbol) : null;
+    if (!asset || !quote) {
+      await api('answerCallbackQuery', { callback_query_id: callbackId, text: 'That asset is unavailable' });
+      return;
+    }
+    await api('answerCallbackQuery', {
+      callback_query_id: callbackId,
+      text: `${side === 'buy' ? 'Buy' : 'Sell'} ${asset.symbol}`,
+    });
+    pendingTrade.set(String(from.id), { side: side === 'sell' ? 'sell' : 'buy', symbol: asset.symbol, at: Date.now() });
+    const holding = getHolding(user.id, asset.symbol);
+    await sendMessage(chatId, [
+      `${asset.emoji} <b>${side === 'buy' ? 'Buy' : 'Sell'} ${asset.name} (${asset.symbol})</b>`,
+      '',
+      `Price: <b>$${priceLabel(quote.usd)}</b> <i>(${quote.source})</i>`,
+      `Balance: <b>${money(user.active_balance)} ${UNIT}</b>`,
+      holding ? `You hold: <b>${holding.qty} ${asset.symbol}</b>` : 'You hold: <i>nothing yet</i>',
+      '',
+      `Send the amount in ${UNIT} — for example <code>250</code>.`,
+    ].join('\n'));
+  }
+
+  async function handleTradeAmount(chatId, from, text) {
+    const pending = pendingTrade.get(String(from.id));
+    if (!pending) return false;
+    const user = await ensureUser(chatId, from);
+    if (!user) return false;
+    const quote = await getQuote(pending.symbol);
+    const result = pending.side === 'buy'
+      ? buy(user, pending.symbol, text, quote)
+      : sell(user, pending.symbol, text, quote);
+
+    if (!result.ok) {
+      const messages = {
+        amount_invalid: '⚠️ Send the amount as a number, for example <code>250</code>.',
+        amount_too_small: `⚠️ The minimum trade is <b>${MIN_TRADE_USD} ${UNIT}</b>.`,
+        insufficient_balance: '⚠️ Not enough Active balance for that. Tap Balance to see what you have.',
+        no_holding: '⚠️ You do not hold that asset yet — buy some first.',
+        insufficient_holding: '⚠️ You do not hold that much of that asset.',
+        price_unavailable: '⚠️ No price for that asset right now — try again in a moment.',
+      };
+      await sendMessage(chatId, messages[result.error] || '⚠️ That trade could not be placed.', {
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: '💼 Portfolio', callback_data: 'menu:portfolio' }, { text: '💰 Balance', callback_data: 'menu:balance' }],
+          ],
+        },
+      });
+      return true;
+    }
+
+    pendingTrade.delete(String(from.id));
+    const fresh = getUserByTelegramId(from.id) || user;
+    await sendMessage(chatId, [
+      `✅ <b>${pending.side === 'buy' ? 'Buy' : 'Sell'} filled</b>`,
+      '',
+      `${pending.side === 'buy' ? 'Bought' : 'Sold'} <b>${result.qty} ${result.symbol}</b> at <b>$${priceLabel(result.price)}</b> <i>(${result.source})</i>`,
+      `Amount: <b>${money(result.usd)} ${UNIT}</b>`,
+      `New balance: <b>${money(fresh.active_balance)} ${UNIT}</b>`,
+      '',
+      'This desk is simulated — no exchange order was placed and no crypto moved.',
+    ].join('\n'), {
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '💼 Portfolio', callback_data: 'menu:portfolio' }, { text: '📜 Orders', callback_data: 'menu:orders' }],
+          [{ text: '📈 Buy', callback_data: 'menu:buy' }, { text: '📉 Sell', callback_data: 'menu:sell' }],
+        ],
+      },
+    });
+    return true;
+  }
+
+  async function handlePortfolio(chatId, from) {
+    const user = await ensureUser(chatId, from);
+    if (!user) return;
+    const quotes = await getQuotes();
+    const valued = portfolio(user.id, quotes);
+    const lines = ['💼 <b>Portfolio</b>', ''];
+    if (!valued.holdings.length) {
+      lines.push('<i>No open positions yet.</i>', '', 'Tap Buy to open your first position.');
+    } else {
+      for (const item of valued.holdings) {
+        lines.push(`${item.pnl >= 0 ? '🟢' : '🔴'} <b>${item.symbol}</b> · ${item.qty} @ $${priceLabel(item.avgPrice)}`);
+        lines.push(`   Now $${priceLabel(item.price)} · value <b>${money(item.value)}</b> · P/L ${signedLabel(item.pnl)}`);
+      }
+      lines.push('', `💼 Positions value: <b>${money(valued.totalValue)} ${UNIT}</b>`);
+      lines.push(`📊 Unrealised P/L: ${signedLabel(valued.pnl)} (${valued.pnlPct.toFixed(2)}%)`);
+    }
+    lines.push(`💎 Cash balance: <b>${money(user.active_balance)} ${UNIT}</b>`);
+    if (!quotesAreLive(quotes)) lines.push('', '<i>Indicative prices — the live feed is unreachable right now.</i>');
+    await sendMessage(chatId, lines.join('\n'), {
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '📈 Buy', callback_data: 'menu:buy' }, { text: '📉 Sell', callback_data: 'menu:sell' }],
+          [{ text: '📜 Orders', callback_data: 'menu:orders' }, { text: '💰 Balance', callback_data: 'menu:balance' }],
+          [{ text: '🏠 Home', callback_data: 'menu:home' }],
+        ],
+      },
+    });
+  }
+
+  async function handleOrders(chatId, from) {
+    const user = await ensureUser(chatId, from);
+    if (!user) return;
+    const orders = getOrders(user.id, 10);
+    const lines = ['📜 <b>Order history</b>', ''];
+    if (!orders.length) {
+      lines.push('<i>No orders yet.</i>');
+    } else {
+      for (const order of orders) {
+        lines.push(`${order.side === 'buy' ? '🟢 Buy' : '🔴 Sell'} <b>${order.qty} ${order.symbol}</b> @ $${priceLabel(order.price)}`);
+        lines.push(`   ${money(order.usd)} ${UNIT} · ${String(order.createdAt).slice(0, 16).replace('T', ' ')} UTC`);
+      }
+    }
+    await sendMessage(chatId, lines.join('\n'), {
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '💼 Portfolio', callback_data: 'menu:portfolio' }, { text: '📈 Buy', callback_data: 'menu:buy' }],
+          [{ text: '🏠 Home', callback_data: 'menu:home' }],
+        ],
+      },
+    });
+  }
+
+  async function handleSettings(chatId, from) {
+    const user = await ensureUser(chatId, from);
+    if (!user) return;
+    const alerts = kvGet(`alerts:${user.id}`) !== 'off';
+    await sendMessage(chatId, [
+      '⚙️ <b>Settings</b>',
+      '',
+      `🔔 Trade and payout alerts: <b>${alerts ? 'on' : 'off'}</b>`,
+      `🔐 Wallet: ${user.wallet_address ? `<code>${escapeHtml(user.wallet_address)}</code>` : '<i>not connected</i>'}`,
+      `🆔 Telegram ID: <code>${escapeHtml(String(user.telegram_id))}</code>`,
+    ].join('\n'), {
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: alerts ? '🔕 Turn alerts off' : '🔔 Turn alerts on', callback_data: 'settings:alerts' }],
+          [{ text: '👤 Profile', callback_data: 'menu:profile' }, { text: '🏠 Home', callback_data: 'menu:home' }],
+        ],
+      },
+    });
+  }
+
+  async function handleToggleAlerts(chatId, callbackId, from) {
+    const user = await ensureUser(chatId, from);
+    if (!user) return;
+    const key = `alerts:${user.id}`;
+    const next = kvGet(key) === 'off' ? 'on' : 'off';
+    kvSet(key, next);
+    await api('answerCallbackQuery', { callback_query_id: callbackId, text: next === 'on' ? 'Alerts on' : 'Alerts off' });
+    await handleSettings(chatId, from);
+  }
+
   async function handleProfile(chatId, from) {
     const user = await ensureUser(chatId, from);
     if (!user) return;
@@ -878,6 +1100,11 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
     if (text.startsWith('/')) {
       const command = text.split(/\s+/)[0].slice(1).split('@')[0].toLowerCase();
       await forwardToAdmin(from, text, 'command');
+      const quick = { buy: handleBuy, sell: handleSell, portfolio: handlePortfolio, orders: handleOrders, settings: handleSettings }[command];
+      if (quick) {
+        await quick(chatId, from);
+        return;
+      }
       const handled = await routeMenu(chatId, from, command);
       if (handled) return;
       await sendMessage(chatId, 'Use the buttons under any reply — everything happens right here in the chat.', { reply_markup: navFor(userOrNull(from)) });
@@ -911,6 +1138,13 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
       return;
     }
 
+    // Mid-trade, a plain number is the amount to trade. Anything else falls
+    // through to support so the user is never trapped in the flow.
+    if (pendingTrade.get(String(from.id)) && /^[\d.,$ ]+$/.test(text)) {
+      const done = await handleTradeAmount(chatId, from, text);
+      if (done) return;
+    }
+
     const user = await ensureUser(chatId, from);
     if (!user) return;
     addSupportMessage(user.id, text);
@@ -938,6 +1172,16 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
     if (data === 'menu:connect') return handleConnectWallet(chatId);
     if (data === 'menu:support') return handleSupport(chatId);
     if (data === 'menu:help') return handleHelp(chatId);
+    if (data === 'menu:buy') return handleBuy(chatId, from);
+    if (data === 'menu:sell') return handleSell(chatId, from);
+    if (data === 'menu:portfolio') return handlePortfolio(chatId, from);
+    if (data === 'menu:orders') return handleOrders(chatId, from);
+    if (data === 'menu:settings') return handleSettings(chatId, from);
+    if (data === 'settings:alerts') return handleToggleAlerts(chatId, query.id, from);
+    if (data.startsWith('trade:pick:')) {
+      const [, , side, symbol] = data.split(':');
+      return handleTradePick(chatId, query.id, from, side, symbol);
+    }
     if (data === 'menu:admin') return handleAdmin(chatId, from);
     if (data === 'admin:refresh') return handleAdmin(chatId, from);
     if (data === 'admin:pending') return handleAdminPending(chatId, query.id, from);
@@ -973,9 +1217,12 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
 
   async function loadIdentity() {
     const commands = [
-      { command: 'start', description: 'Open VoxTrading' },
+      { command: 'start', description: 'Open majortadingbot' },
       { command: 'home', description: 'Home menu' },
       { command: 'balance', description: 'Active balance' },
+      { command: 'buy', description: 'Buy an asset' },
+      { command: 'sell', description: 'Sell an asset' },
+      { command: 'portfolio', description: 'Your positions' },
       { command: 'deposit', description: 'Deposit information' },
       { command: 'tasks', description: 'Tasks and rewards' },
       { command: 'invite', description: 'Referral code and link' },
