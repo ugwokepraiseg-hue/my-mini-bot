@@ -26,11 +26,14 @@ import {
   requestWithdrawal,
 } from './users.js';
 import { kvGet, kvSet } from './db.js';
-import { addressHelp, chainLabel } from './chains.js';
+import { CHAINS, addressHelp, chainLabel } from './chains.js';
 import { getAsset, getQuote, getQuotes, listAssets } from './prices.js';
 import { MIN_TRADE_USD, buy, getHolding, getOrders, portfolio, sell } from './trading.js';
 
 const BRAND = 'majortadingbot';
+// Chain copy is derived from the catalogue so it can never drift out of date.
+const CHAIN_COUNT = CHAINS.length;
+const CHAIN_ROLL = `${CHAINS.slice(0, 8).map((chain) => chain.short).join(', ')} and more`;
 
 // Inline button sets. Each reply carries its own row, so the buttons that matter
 // for that reply sit directly under it.
@@ -68,13 +71,13 @@ const PROFILE_DESCRIPTION = [
   '📈 Buy and sell 9 assets at quoted prices, right in the chat',
   '🎯 Tasks that pay Active Points',
   '🤝 Referrals with your own invite code',
-  '💸 Withdrawals to 11 chains — TRON, Ethereum, BNB Chain, Polygon, Arbitrum, Base, Optimism, Avalanche, TON, Solana and Bitcoin',
+  `💸 Withdrawals to ${CHAIN_COUNT} chains — ${CHAIN_ROLL}`,
   '🔐 Read-only wallet linking — your keys never leave your wallet',
   '',
   'Tap START to open your account.',
 ].join('\n');
 
-const PROFILE_SHORT_DESCRIPTION = 'majortadingbot — buy, sell and track 9 assets in chat. Balance, tasks, referrals and withdrawals to 11 chains.';
+const PROFILE_SHORT_DESCRIPTION = `majortadingbot — buy, sell and track 9 assets in chat. Balance, tasks, referrals and withdrawals to ${CHAIN_COUNT} chains.`;
 
 const WELCOME_TEXT = [
   `👑 <b>Welcome to ${BRAND}</b>`,
@@ -85,7 +88,7 @@ const WELCOME_TEXT = [
   '📈 <b>Buy, sell and track</b> 9 assets at quoted prices',
   '🎯 <b>Tasks</b> that pay Active Points',
   '🤝 <b>Referrals</b> with your own invite code',
-  '💸 <b>Withdrawals</b> to 11 chains — TRON, Ethereum, BNB Chain, Polygon, Arbitrum, Base, Optimism, Avalanche, TON, Solana and Bitcoin',
+  `💸 <b>Withdrawals</b> to ${CHAIN_COUNT} chains — ${CHAIN_ROLL}`,
   '🔐 <b>Read-only wallet</b> linking — your keys never leave your wallet',
 ].join('\n');
 
@@ -231,7 +234,7 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
     const result = await api('sendVideo', {
       chat_id: chatId,
       video: `${baseUrl}/promo.mp4`,
-      caption: `🎬 <b>${BRAND}</b> — earn Active, withdraw to 11 chains.`,
+      caption: `🎬 <b>${BRAND}</b> — earn Active, withdraw to ${CHAIN_COUNT} chains.`,
       parse_mode: 'HTML',
       supports_streaming: true,
     }, 40000);
