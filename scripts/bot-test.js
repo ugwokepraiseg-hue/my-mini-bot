@@ -36,7 +36,9 @@ globalThis.fetch = async (url, options = {}) => {
   calls.push({ method, payload });
   const result = method === 'getMe'
     ? { id: 777, username: 'VoxTradingBot', is_bot: true }
-    : { message_id: calls.length };
+    : method === 'getUpdates'
+      ? []
+      : { message_id: calls.length };
   return { ok: true, json: async () => ({ ok: true, result }) };
 };
 
@@ -72,17 +74,22 @@ const hasButton = (call, label) => buttons(call).some((b) => String(b.text).toLo
 const lastUserReply = (list) => userMessages(list).at(-1);
 const callbackOf = (call, label) => buttons(call).find((b) => String(b.text).toLowerCase().includes(label.toLowerCase()))?.callback_data;
 
-console.log('[1] /start registers the user and replies once with buttons attached');
+console.log('[1] /start registers the user and replies once with the docked grid');
 let reply = lastUserReply(await sendText('/start'));
 check('exactly one reply to the user', userMessages(await Promise.resolve(calls)).length === 1, `${userMessages(calls).length} replies`);
 check('welcome message shown', /Welcome to VoxTrading/i.test(reply?.payload?.text || ''));
 check('activation congratulations shown', /Congratulations/i.test(reply?.payload?.text || ''));
-check('buttons are inline, attached to the reply', Boolean(reply?.payload?.reply_markup?.inline_keyboard));
-check('no reply keyboard at the bottom', reply?.payload?.reply_markup?.keyboard === undefined);
-check('Balance button under the reply', hasButton(reply, 'Balance'));
-check('Tasks button under the reply', hasButton(reply, 'Tasks'));
-check('Withdraw button under the reply', hasButton(reply, 'Withdraw'));
-check('Connect Wallet button under the reply', hasButton(reply, 'Connect Wallet'));
+const dock = reply?.payload?.reply_markup;
+const grid = Array.isArray(dock?.keyboard) ? dock.keyboard : [];
+check('welcome docks a reply keyboard', grid.length > 0);
+check('grid is rows of two, like the reference bot', grid.length === 4 && grid.every((row) => row.length === 2), JSON.stringify(grid.map((row) => row.length)));
+check('keyboard stays docked and compact', dock?.resize_keyboard === true && dock?.is_persistent === true);
+const gridLabels = grid.flat().map((b) => String(b.text));
+check('grid carries Balance', gridLabels.some((l) => /Balance/.test(l)));
+check('grid carries Tasks', gridLabels.some((l) => /Tasks/.test(l)));
+check('grid carries Withdraw', gridLabels.some((l) => /Withdraw/.test(l)));
+check('grid carries Connect Wallet', gridLabels.some((l) => /Connect Wallet/.test(l)));
+check('grid opens nothing — no web_app button', !JSON.stringify(dock || {}).includes('web_app'));
 check('admin notified of the new registration', adminMessages(calls).some((c) => /New VoxTrading registration/i.test(String(c.payload.text))));
 check('admin also sees the command that was sent', adminMessages(calls).some((c) => /\/start/.test(String(c.payload.text))));
 check('promo video is attached for a new user', calls.some((c) => c.method === 'sendVideo' && String(c.payload.video).endsWith('/promo.mp4')));
@@ -102,6 +109,13 @@ reply = lastUserReply(await tap(callbackOf(lastUserReply(await sendText('🏠 Ho
 check('balance reply shown', /Active Balance/i.test(reply?.payload?.text || ''));
 check('balance reply carries a Withdraw button', hasButton(reply, 'Withdraw'));
 check('balance reply carries a Home button', hasButton(reply, 'Home'));
+
+console.log('\n[3b] A docked-keyboard tap behaves like its inline button');
+const dockTap = await sendText('💰 Balance');
+check('docked Balance answers with the balance screen', /Active Balance/i.test(lastUserReply(dockTap)?.payload?.text || ''));
+check('docked tap still reaches the admin', adminMessages(dockTap).some((c) => /Balance/.test(String(c.payload.text))));
+const dockWithdraw = await sendText('💸 Withdraw');
+check('docked Withdraw opens the withdraw screen', /Withdraw/i.test(lastUserReply(dockWithdraw)?.payload?.text || ''));
 
 console.log('\n[4] Withdraw with no wallet starts the import-wallet process');
 reply = lastUserReply(await tap('menu:withdraw'));
@@ -166,10 +180,10 @@ check('exactly one reply to the user', userMessages(plain).length === 1, `${user
 check('confirms the message was received', /Message received/i.test(lastUserReply(plain)?.payload?.text || ''));
 check('admin received the message text', adminMessages(plain).some((c) => String(c.payload.text).includes('Please check my withdrawal')));
 
-console.log('\n[13] Every reply uses inline buttons only');
+console.log('\n[13] Replies keep their inline rows; the docked grid is not re-sent');
 const allReplies = calls.concat([]);
 const markupCalls = allReplies.filter((c) => c.payload?.reply_markup);
-check('no persistent keyboard markup anywhere', markupCalls.every((c) => c.payload.reply_markup.keyboard === undefined));
+check('the grid is docked once, not attached to every reply', markupCalls.filter((c) => c.payload.reply_markup.keyboard).length <= 1);
 check('no web view markup anywhere', !JSON.stringify(allReplies).includes('web_app'));
 
 console.log('\n[14] Admin dashboard is restricted');
@@ -189,6 +203,22 @@ calls.length = 0;
 await bot.handleUpdate({ update_id: updateId, message: { message_id: updateId, from: normalFrom, chat: { id: USER_ID + 1, type: 'private' }, date: 1, text: '/admin' } });
 const normalReply = calls.filter((c) => c.method === 'sendMessage' && String(c.payload.chat_id) === String(USER_ID + 1)).at(-1);
 check('a normal user is refused the dashboard', /reserved for VoxTrading administrators/i.test(normalReply?.payload?.text || ''));
+
+console.log('\n[15] The write-up shown before START is published to Telegram');
+calls.length = 0;
+const running = bot.start();
+await new Promise((resolve) => setTimeout(resolve, 150));
+bot.stop();
+await running;
+const description = calls.find((c) => c.method === 'setMyDescription')?.payload?.description || '';
+const shortDescription = calls.find((c) => c.method === 'setMyShortDescription')?.payload?.short_description || '';
+check('a profile description is set at startup', description.length > 0);
+check('write-up names the brand and what the bot does', /VoxTrading/.test(description) && /Tasks/.test(description) && /Referrals/.test(description) && /Withdrawals/.test(description));
+check('write-up tells the user to press START', /START/.test(description));
+check('description fits the Telegram limit', description.length <= 512, `${description.length} chars`);
+check('short description is set', shortDescription.length > 0);
+check('short description fits the Telegram limit', shortDescription.length <= 120, `${shortDescription.length} chars`);
+check('write-up promises no key handling', /never leave your wallet/i.test(description));
 
 console.log(`\n${passed} passed, ${failures.length} failed`);
 if (failures.length) {
