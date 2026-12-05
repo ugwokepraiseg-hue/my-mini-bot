@@ -62,6 +62,10 @@ const NAV = [
 
 const ADMIN_NAV = [...NAV, [{ text: '🛡 Admin', callback_data: 'menu:admin' }]];
 
+// Telegram allows one keyboard per message, so the grid rides on the welcome
+// text and the docked keys are set separately. Bump this to re-set the dock.
+const DOCK_VERSION = 2;
+
 // The docked keyboard is the same two rows the reference bot docks: Back and
 // Refresh on top, then a single full-width Copy A Trader button.
 const REPLY_ROWS = [
@@ -227,7 +231,7 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
     'Copy A Trader': handleCopyTrading,
   };
 
-  async function sendPromo(chatId) {
+  async function sendPromo(chatId, replyMarkup = null) {
     // Short brand ad, sent once on activation. A failed upload must never block
     // the welcome message or anything else.
     const baseUrl = String(getAssetBase() || '').replace(/\/+$/, '');
@@ -238,6 +242,7 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
       caption: `🎬 <b>${BRAND}</b> — earn Active, withdraw to ${CHAIN_COUNT} chains.`,
       parse_mode: 'HTML',
       supports_streaming: true,
+      ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
     }, 40000);
     return Boolean(result.ok);
   }
@@ -289,8 +294,22 @@ export function createBot({ token, getAssetBase = () => '', log = console.log })
       'Active is your reward balance: it becomes withdrawable once you meet the activity requirement, and payout requests are reviewed before they are sent to your connected wallet.',
     );
 
-    await sendMessage(chatId, lines.join('\n'), { reply_markup: replyKeyboard(user, message.from) });
-    if (result.isNew) await sendPromo(chatId);
+    // The visible grid is the inline keyboard, exactly like the reference bot.
+    // The docked keys can only travel on their own message, so new users get
+    // them on the promo video and everyone else gets them once (versioned).
+    const dockKey = `dock:${user.id}`;
+    const dockStale = kvGet(dockKey) !== String(DOCK_VERSION);
+    if (dockStale && !result.isNew) {
+      await sendMessage(chatId, '⌨️ Quick keys are docked below.', {
+        reply_markup: replyKeyboard(user, message.from),
+      });
+      kvSet(dockKey, String(DOCK_VERSION));
+    }
+    await sendMessage(chatId, lines.join('\n'), { reply_markup: navFor(user) });
+    if (result.isNew) {
+      await sendPromo(chatId, replyKeyboard(user, message.from));
+      kvSet(dockKey, String(DOCK_VERSION));
+    }
   }
 
   async function ensureUser(chatId, from) {
