@@ -53,6 +53,25 @@ function sendText(res, status, text) {
   res.end(text);
 }
 
+// Telegram posts a small JSON document per update; anything bigger is not ours.
+function readBody(req, limit = 512 * 1024) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > limit) {
+        reject(new Error('body too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
 function servePromo(req, res) {
   const file = path.join(publicDir, 'promo.mp4');
   let stat;
@@ -97,6 +116,12 @@ const server = http.createServer((req, res) => {
   const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
   const route = `${req.method} ${url.pathname}`;
 
+  // Learn the public origin from real traffic, so the webhook URL is never guessed.
+  if (bot) {
+    const origin = assetBase(req);
+    if (origin) bot.setBaseUrl(origin);
+  }
+
   if (route === 'GET /api/health' || route === 'GET /health') {
     const status = bot ? bot.getStatus() : { polling: false, username: null, error: 'BOT_TOKEN not configured', errorCode: null };
     return sendJson(res, 200, {
@@ -110,6 +135,12 @@ const server = http.createServer((req, res) => {
       // Non-zero means a second process is polling the same token, so some updates
       // are being answered by that other (possibly older) deployment.
       botConflicts: status.conflicts || 0,
+      // 'webhook' is the healthy mode: this deployment is Telegram's only destination,
+      // so another copy of the bot cannot answer the same tap with its old text.
+      botMode: status.mode || 'idle',
+      botWebhook: status.webhookUrl || null,
+      botWebhookError: status.webhookError || null,
+      botWebhookHits: status.webhookHits || 0,
       // A Telegram chat id is numeric, so the health contract emits it as a number
       // (null when no usable id is configured). Internal comparisons stay string-based.
       adminId: /^\d+$/.test(ADMIN_TELEGRAM_ID) ? Number(ADMIN_TELEGRAM_ID) : null,
@@ -121,6 +152,27 @@ const server = http.createServer((req, res) => {
   }
 
   if (route === 'GET /promo.mp4') return servePromo(req, res);
+
+  // Telegram delivers every update here once the webhook is registered.
+  if (req.method === 'POST' && url.pathname.startsWith('/telegram/')) {
+    if (!bot) return sendJson(res, 503, { ok: false, error: 'bot not configured' });
+    if (url.pathname.slice('/telegram/'.length) !== bot.getWebhookSecret()) {
+      return sendJson(res, 404, { ok: false, error: 'unknown webhook' });
+    }
+    readBody(req)
+      .then((raw) => {
+        let update = null;
+        try {
+          update = JSON.parse(raw || '{}');
+        } catch {
+          update = null;
+        }
+        const result = bot.acceptWebhookUpdate(update, req.headers['x-telegram-bot-api-secret-token']);
+        sendJson(res, result.status || 200, { ok: result.ok });
+      })
+      .catch(() => sendJson(res, 400, { ok: false, error: 'bad body' }));
+    return;
+  }
 
   if (route === 'GET /') {
     return sendText(res, 200, [
@@ -144,6 +196,9 @@ server.listen(PORT, HOST, () => {
     console.log('[server] BOT_TOKEN not set — bot polling disabled, health endpoint only');
     return;
   }
+  // The deployed origin is known at boot, so the webhook is claimed immediately
+  // instead of waiting for the first incoming request.
+  bot.setBaseUrl(ASSET_BASE);
   bot.start().catch((error) => console.error('[bot] fatal:', error.message));
 });
 
