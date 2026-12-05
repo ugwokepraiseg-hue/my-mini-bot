@@ -34,7 +34,7 @@ export function getAsset(symbol) {
 function indicativeQuotes() {
   const quotes = {};
   for (const asset of CATALOGUE) {
-    quotes[asset.symbol] = { usd: asset.indicative, source: 'indicative' };
+    quotes[asset.symbol] = { usd: asset.indicative, source: 'indicative', change24h: null };
   }
   return quotes;
 }
@@ -46,7 +46,7 @@ export async function getQuotes({ force = false } = {}) {
   const ids = CATALOGUE.map((asset) => asset.cg).join(',');
   try {
     const response = await fetch(
-      `https://api.coingecko.com/api/v3/simple/price?ids=${ids}&vs_currencies=usd`,
+      `https://api.coingecko.com/api/v3/simple/price?ids=${ids}&vs_currencies=usd&include_24hr_change=true`,
       { signal: AbortSignal.timeout(6000) },
     );
     if (response.ok) {
@@ -55,8 +55,13 @@ export async function getQuotes({ force = false } = {}) {
       let live = 0;
       for (const asset of CATALOGUE) {
         const usd = Number(data?.[asset.cg]?.usd);
+        const change = Number(data?.[asset.cg]?.usd_24h_change);
         if (Number.isFinite(usd) && usd > 0) {
-          quotes[asset.symbol] = { usd, source: 'live' };
+          quotes[asset.symbol] = {
+            usd,
+            source: 'live',
+            change24h: Number.isFinite(change) ? change : null,
+          };
           live += 1;
         }
       }
