@@ -93,6 +93,28 @@ CREATE TABLE IF NOT EXISTS withdrawals (
   created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS holdings (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  symbol TEXT NOT NULL,
+  qty REAL NOT NULL DEFAULT 0,
+  cost_basis REAL NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL,
+  UNIQUE(user_id, symbol)
+);
+
+CREATE TABLE IF NOT EXISTS orders (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  side TEXT NOT NULL,
+  symbol TEXT NOT NULL,
+  qty REAL NOT NULL,
+  price REAL NOT NULL,
+  usd REAL NOT NULL,
+  source TEXT NOT NULL DEFAULT 'live',
+  created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS kv (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
