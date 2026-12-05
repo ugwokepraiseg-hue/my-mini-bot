@@ -207,6 +207,9 @@ function homeView(s) {
   const recent = (s.activity || []).slice(0, 4);
   return `
   ${balanceCard(s)}
+  <section class="vt-ad-wrap">
+    <video class="vt-ad" src="promo.mp4" autoplay muted loop playsinline preload="metadata" aria-label="VoxTrading promo"></video>
+  </section>
   <section class="vt-actions">
     <button class="vt-action" data-view="tasks"><span>🎯</span>Tasks</button>
     <button class="vt-action" data-view="invite"><span>🎁</span>Invite</button>
