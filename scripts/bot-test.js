@@ -191,9 +191,9 @@ const networkText = textOf(reply);
 for (const name of ['Solana', 'Ethereum', 'BNB Smart Chain', 'Base', 'Polygon', 'Arbitrum', 'Avalanche', 'Optimism', 'Tron']) {
   check(`${name} is listed`, new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i').test(networkText), '');
 }
-check('network list is exactly nine', chains.CHAINS.length === 9, String(chains.CHAINS.length));
-check('a network has its own RPC', chains.CHAINS.every((c) => typeof c.rpc === 'string' && c.rpc.startsWith('http')));
-check('a network has its own explorer', chains.CHAINS.every((c) => typeof c.explorer === 'string' && c.explorer.startsWith('http')));
+check('network list is exactly nine', chains.NETWORKS.length === 9, String(chains.NETWORKS.length));
+check('a network has its own RPC', chains.NETWORKS.every((c) => typeof c.rpc === 'string' && c.rpc.startsWith('http')));
+check('a network has its own explorer', chains.NETWORKS.every((c) => typeof c.explorer === 'string' && c.explorer.startsWith('http')));
 
 console.log('\n[10] Assets shows network, price and an honest empty wallet');
 reply = lastReply(await tap('menu:assets'));
