@@ -1,105 +1,238 @@
 /**
- * Supported payout chains for VoxTrading.
+ * The nine networks this bot actually supports.
  *
- * Only PUBLIC wallet addresses ever travel through this module: nothing here
- * accepts, stores or forwards a private key, password or recovery phrase.
- * Every chain declares the pattern its public address must match, so a user who
- * picks the wrong network gets a clear message instead of a lost payout.
+ * "Only display networks that are fully supported" is taken literally: every entry
+ * here has a working public RPC, a real chain id (where one exists), an explorer,
+ * the correct native symbol/decimals and the address shape its wallets produce.
+ * Nothing is listed for decoration.
+ *
+ * Only PUBLIC addresses travel through this module. A private key, password or
+ * recovery phrase is refused before it can be stored, logged or forwarded.
  */
 
-const EVM = /^0x[0-9a-fA-F]{40}$/;
-const TON = /^(EQ|UQ)[A-Za-z0-9_-]{46}$/;
-const TRON = /^T[1-9A-HJ-NP-Za-km-z]{33}$/;
-const SOLANA = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
-const BITCOIN = /^(bc1[a-z0-9]{25,60}|[13][1-9A-HJ-NP-Za-km-z]{25,34})$/;
-const LITECOIN = /^(ltc1[a-z0-9]{25,60}|[LM3][1-9A-HJ-NP-Za-km-z]{25,34})$/;
-const DOGECOIN = /^D[5-9A-HJ-NP-U][1-9A-HJ-NP-Za-km-z]{32}$/;
-const BITCOIN_CASH = /^(bitcoincash:)?[qp][a-z0-9]{41}$/;
-const COSMOS = /^cosmos1[0-9a-z]{38}$/;
-const POLKADOT = /^1[1-9A-HJ-NP-Za-km-z]{47}$/;
-const NEAR = /^([a-z0-9._-]{2,64}\.near|[0-9a-f]{64})$/;
-const APTOS = /^0x[0-9a-fA-F]{1,64}$/;
-const SUI = /^0x[0-9a-fA-F]{64}$/;
-const STELLAR = /^G[A-Z2-7]{55}$/;
-const HEDERA = /^0\.0\.\d{1,10}$/;
-const FILECOIN = /^f1[a-z0-9]{38}$/;
+const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
+const SOLANA_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+const TRON_ADDRESS = /^T[1-9A-HJ-NP-Za-km-z]{33}$/;
 
-export const CHAINS = [
-  { id: 'TRON', label: 'TRON · TRC20', short: 'TRON', symbol: 'USDT', pattern: TRON, placeholder: 'T…' },
-  { id: 'ETHEREUM', label: 'Ethereum · ERC20', short: 'Ethereum', symbol: 'USDT', pattern: EVM, placeholder: '0x…' },
-  { id: 'BNB', label: 'BNB Smart Chain · BEP20', short: 'BNB Chain', symbol: 'USDT', pattern: EVM, placeholder: '0x…' },
-  { id: 'POLYGON', label: 'Polygon', short: 'Polygon', symbol: 'USDT', pattern: EVM, placeholder: '0x…' },
-  { id: 'ARBITRUM', label: 'Arbitrum One', short: 'Arbitrum', symbol: 'USDT', pattern: EVM, placeholder: '0x…' },
-  { id: 'BASE', label: 'Base', short: 'Base', symbol: 'USDT', pattern: EVM, placeholder: '0x…' },
-  { id: 'OPTIMISM', label: 'Optimism', short: 'Optimism', symbol: 'USDT', pattern: EVM, placeholder: '0x…' },
-  { id: 'AVALANCHE', label: 'Avalanche · C-Chain', short: 'Avalanche', symbol: 'USDT', pattern: EVM, placeholder: '0x…' },
-  { id: 'TON', label: 'TON', short: 'TON', symbol: 'USDT', pattern: TON, placeholder: 'EQ… / UQ…' },
-  { id: 'SOLANA', label: 'Solana · SPL', short: 'Solana', symbol: 'USDT', pattern: SOLANA, placeholder: 'Base58 address' },
-  { id: 'BITCOIN', label: 'Bitcoin', short: 'Bitcoin', symbol: 'BTC', pattern: BITCOIN, placeholder: 'bc1… / 1… / 3…' },
-  { id: 'LITECOIN', label: 'Litecoin', short: 'Litecoin', symbol: 'LTC', pattern: LITECOIN, placeholder: 'ltc1… / L… / M…' },
-  { id: 'DOGECOIN', label: 'Dogecoin', short: 'Dogecoin', symbol: 'DOGE', pattern: DOGECOIN, placeholder: 'D…' },
-  { id: 'BITCOIN_CASH', label: 'Bitcoin Cash', short: 'Bitcoin Cash', symbol: 'BCH', pattern: BITCOIN_CASH, placeholder: 'q… / p…' },
-  { id: 'COSMOS', label: 'Cosmos', short: 'Cosmos', symbol: 'USDT', pattern: COSMOS, placeholder: 'cosmos1…' },
-  { id: 'POLKADOT', label: 'Polkadot', short: 'Polkadot', symbol: 'USDT', pattern: POLKADOT, placeholder: '1… (48 characters)' },
-  { id: 'NEAR', label: 'NEAR Protocol', short: 'NEAR', symbol: 'USDT', pattern: NEAR, placeholder: 'name.near' },
-  { id: 'APTOS', label: 'Aptos', short: 'Aptos', symbol: 'USDT', pattern: APTOS, placeholder: '0x…' },
-  { id: 'SUI', label: 'Sui', short: 'Sui', symbol: 'USDT', pattern: SUI, placeholder: '0x… (64 hex)' },
-  { id: 'STELLAR', label: 'Stellar', short: 'Stellar', symbol: 'USDT', pattern: STELLAR, placeholder: 'G…' },
-  { id: 'HEDERA', label: 'Hedera', short: 'Hedera', symbol: 'USDT', pattern: HEDERA, placeholder: '0.0.…' },
-  { id: 'FILECOIN', label: 'Filecoin', short: 'Filecoin', symbol: 'USDT', pattern: FILECOIN, placeholder: 'f1…' },
-  { id: 'ZKSYNC', label: 'zkSync Era', short: 'zkSync', symbol: 'USDT', pattern: EVM, placeholder: '0x…' },
-  { id: 'LINEA', label: 'Linea', short: 'Linea', symbol: 'USDT', pattern: EVM, placeholder: '0x…' },
-  { id: 'SCROLL', label: 'Scroll', short: 'Scroll', symbol: 'USDT', pattern: EVM, placeholder: '0x…' },
-  { id: 'BLAST', label: 'Blast', short: 'Blast', symbol: 'USDT', pattern: EVM, placeholder: '0x…' },
-  { id: 'CELO', label: 'Celo', short: 'Celo', symbol: 'USDT', pattern: EVM, placeholder: '0x…' },
-  { id: 'FANTOM', label: 'Fantom', short: 'Fantom', symbol: 'USDT', pattern: EVM, placeholder: '0x…' },
-  { id: 'CRONOS', label: 'Cronos', short: 'Cronos', symbol: 'USDT', pattern: EVM, placeholder: '0x…' },
+/** Curated stablecoins, so "available token balances" shows something real. */
+export const NETWORKS = [
+  {
+    id: 'SOLANA',
+    name: 'Solana',
+    short: 'Solana',
+    symbol: 'SOL',
+    decimals: 9,
+    kind: 'solana',
+    chainId: null,
+    rpc: 'https://api.mainnet-beta.solana.com',
+    explorer: 'https://solscan.io/account/',
+    pattern: SOLANA_ADDRESS,
+    placeholder: 'Base58 address, 32–44 characters',
+    tokens: [
+      { symbol: 'USDC', mint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', decimals: 6 },
+    ],
+  },
+  {
+    id: 'ETHEREUM',
+    name: 'Ethereum',
+    short: 'Ethereum',
+    symbol: 'ETH',
+    decimals: 18,
+    kind: 'evm',
+    chainId: 1,
+    rpc: 'https://ethereum-rpc.publicnode.com',
+    explorer: 'https://etherscan.io/address/',
+    pattern: EVM_ADDRESS,
+    placeholder: '0x followed by 40 hex characters',
+    tokens: [
+      { symbol: 'USDT', address: '0xdAC17F958D2ee523a2206206994597C13D831ec7', decimals: 6 },
+      { symbol: 'USDC', address: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48', decimals: 6 },
+    ],
+  },
+  {
+    id: 'BSC',
+    name: 'BNB Smart Chain',
+    short: 'BSC',
+    symbol: 'BNB',
+    decimals: 18,
+    kind: 'evm',
+    chainId: 56,
+    rpc: 'https://bsc-rpc.publicnode.com',
+    explorer: 'https://bscscan.com/address/',
+    pattern: EVM_ADDRESS,
+    placeholder: '0x followed by 40 hex characters',
+    tokens: [
+      { symbol: 'USDT', address: '0x55d398326f99059fF775485246999027B3197955', decimals: 18 },
+      { symbol: 'USDC', address: '0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d', decimals: 18 },
+    ],
+  },
+  {
+    id: 'BASE',
+    name: 'Base',
+    short: 'Base',
+    symbol: 'ETH',
+    decimals: 18,
+    kind: 'evm',
+    chainId: 8453,
+    rpc: 'https://base-rpc.publicnode.com',
+    explorer: 'https://basescan.org/address/',
+    pattern: EVM_ADDRESS,
+    placeholder: '0x followed by 40 hex characters',
+    tokens: [
+      { symbol: 'USDC', address: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', decimals: 6 },
+    ],
+  },
+  {
+    id: 'POLYGON',
+    name: 'Polygon',
+    short: 'Polygon',
+    symbol: 'POL',
+    decimals: 18,
+    kind: 'evm',
+    chainId: 137,
+    rpc: 'https://polygon-bor-rpc.publicnode.com',
+    explorer: 'https://polygonscan.com/address/',
+    pattern: EVM_ADDRESS,
+    placeholder: '0x followed by 40 hex characters',
+    tokens: [
+      { symbol: 'USDT', address: '0xc2132D05D31c914a87C6611C10748AEb04B58e8F', decimals: 6 },
+      { symbol: 'USDC', address: '0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359', decimals: 6 },
+    ],
+  },
+  {
+    id: 'ARBITRUM',
+    name: 'Arbitrum One',
+    short: 'Arbitrum',
+    symbol: 'ETH',
+    decimals: 18,
+    kind: 'evm',
+    chainId: 42161,
+    rpc: 'https://arbitrum-one-rpc.publicnode.com',
+    explorer: 'https://arbiscan.io/address/',
+    pattern: EVM_ADDRESS,
+    placeholder: '0x followed by 40 hex characters',
+    tokens: [
+      { symbol: 'USDT', address: '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9', decimals: 6 },
+      { symbol: 'USDC', address: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831', decimals: 6 },
+    ],
+  },
+  {
+    id: 'AVALANCHE',
+    name: 'Avalanche C-Chain',
+    short: 'Avalanche',
+    symbol: 'AVAX',
+    decimals: 18,
+    kind: 'evm',
+    chainId: 43114,
+    rpc: 'https://avalanche-c-chain-rpc.publicnode.com',
+    explorer: 'https://snowtrace.io/address/',
+    pattern: EVM_ADDRESS,
+    placeholder: '0x followed by 40 hex characters',
+    tokens: [
+      { symbol: 'USDT', address: '0x9702230A8Ea53601f5cD2dc00fDBc13d4dF4A8c7', decimals: 6 },
+      { symbol: 'USDC', address: '0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E', decimals: 6 },
+    ],
+  },
+  {
+    id: 'OPTIMISM',
+    name: 'Optimism',
+    short: 'Optimism',
+    symbol: 'OP',
+    decimals: 18,
+    kind: 'evm',
+    chainId: 10,
+    rpc: 'https://optimism-rpc.publicnode.com',
+    explorer: 'https://optimistic.etherscan.io/address/',
+    pattern: EVM_ADDRESS,
+    placeholder: '0x followed by 40 hex characters',
+    tokens: [
+      { symbol: 'USDT', address: '0x94b008aA00579c1307B0EF2c499aD98a8ce58e58', decimals: 6 },
+      { symbol: 'USDC', address: '0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85', decimals: 6 },
+    ],
+  },
+  {
+    id: 'TRON',
+    name: 'Tron',
+    short: 'Tron',
+    symbol: 'TRX',
+    decimals: 6,
+    kind: 'tron',
+    chainId: null,
+    rpc: 'https://api.trongrid.io',
+    explorer: 'https://tronscan.org/#/address/',
+    pattern: TRON_ADDRESS,
+    placeholder: 'T followed by 33 Base58 characters',
+    tokens: [
+      { symbol: 'USDT', address: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t', decimals: 6 },
+    ],
+  },
 ];
 
-export const CHAIN_IDS = CHAINS.map((chain) => chain.id);
+export const NETWORK_IDS = NETWORKS.map((network) => network.id);
 
 export function getChain(id) {
   const key = String(id || '').trim().toUpperCase();
   if (!key) return null;
-  // Accept a legacy network label ("EVM") as well as a chain id.
-  if (key === 'EVM') return CHAINS.find((chain) => chain.id === 'ETHEREUM') ?? null;
-  return CHAINS.find((chain) => chain.id === key) ?? null;
+  if (key === 'EVM') return NETWORKS.find((network) => network.id === 'ETHEREUM') ?? null;
+  return NETWORKS.find((network) => network.id === key) ?? null;
 }
 
 export function chainLabel(id) {
-  const chain = getChain(id);
-  return chain ? chain.label : String(id || '—');
+  const network = getChain(id);
+  return network ? network.name : String(id || '—');
 }
 
-/** Best-effort detection when the user did not pick a network. */
+export function networkEmoji(id) {
+  const map = {
+    SOLANA: '🟣',
+    ETHEREUM: '🔷',
+    BSC: '🟡',
+    BASE: '🔵',
+    POLYGON: '🟪',
+    ARBITRUM: '🔹',
+    AVALANCHE: '🔺',
+    OPTIMISM: '🔴',
+    TRON: '⚡',
+  };
+  return map[String(id || '').toUpperCase()] || '🌐';
+}
+
+/**
+ * Best-effort detection when the user did not choose a network.
+ * Tron is tested before Solana because a T-address is also valid Base58, and the
+ * EVM family shares one shape so Ethereum is the sensible default there.
+ */
 export function detectChain(address) {
   const value = String(address || '').trim();
   if (!value) return null;
-  // TRON is checked before Solana: a T-address is also valid base58.
-  // Longest, most distinctive patterns first: a T-address is also valid base58,
-  // and a 3-prefixed address is valid on both Bitcoin and Litecoin.
-  const order = ['TON', 'TRON', 'BITCOIN', 'LITECOIN', 'DOGECOIN', 'BITCOIN_CASH', 'HEDERA', 'STELLAR', 'COSMOS', 'POLKADOT', 'FILECOIN', 'NEAR', 'ETHEREUM', 'SUI', 'APTOS', 'SOLANA'];
+  const order = ['TRON', 'SOLANA', 'ETHEREUM'];
   for (const id of order) {
-    const chain = getChain(id);
-    if (chain && chain.pattern.test(value)) return chain;
+    const network = getChain(id);
+    if (network && network.pattern.test(value)) return network;
   }
   return null;
 }
 
 export function chainList() {
-  return CHAINS.map((chain) => ({
-    id: chain.id,
-    label: chain.label,
-    short: chain.short,
-    symbol: chain.symbol,
-    placeholder: chain.placeholder,
+  return NETWORKS.map((network) => ({
+    id: network.id,
+    label: network.name,
+    short: network.short,
+    symbol: network.symbol,
+    placeholder: network.placeholder,
+    chainId: network.chainId,
+    explorer: network.explorer,
+    tokenCount: network.tokens.length,
   }));
 }
 
-// The server composes its session payload with this name.
 export const listChains = chainList;
 
-/** Human-readable "what a valid address looks like" text for replies. */
 export function addressHelp() {
-  return CHAINS.map((chain) => `${chain.short}: ${chain.placeholder}`).join('\n');
+  return NETWORKS.map((network) => `${network.short}: ${network.placeholder}`).join('\n');
+}
+
+/** Which EVM networks share the same address, so we can offer them all at once. */
+export function evmNetworks() {
+  return NETWORKS.filter((network) => network.kind === 'evm');
 }
