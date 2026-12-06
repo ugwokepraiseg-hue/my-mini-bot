@@ -92,6 +92,7 @@ const WEBHOOK_SECRET = token ? createHash('sha256').update(token).digest('hex').
 const ADMIN_CHAT = String(ADMIN_TELEGRAM_ID || '').trim();
 
 let baseUrl = (process.env.ASSET_BASE || '').replace(/\/+$/, '');
+let botUsername = null;
 let running = false;
 let mode = 'idle';
 let webhookUrl = null;
@@ -1250,6 +1251,7 @@ export async function start() {
     return getStatus();
   }
   console.log(`[bot] token accepted by Telegram as @${me.result.username}`);
+  botUsername = me.result.username || null;
 
   await startKeeper();
   if (mode === 'webhook') {
@@ -1286,3 +1288,21 @@ export function getStatus() {
 
 export const BRAND_NAME = BRAND;
 export const WEBHOOK_PATH_SECRET = WEBHOOK_SECRET;
+
+/**
+ * The server builds one bot instance and talks to it through this surface.
+ * Keeping it a factory means the module can also be imported by the test suite
+ * without starting a keeper interval.
+ */
+export function createBot() {
+  return {
+    start,
+    stop,
+    getStatus,
+    setBaseUrl,
+    acceptWebhookUpdate,
+    getWebhookSecret: () => WEBHOOK_SECRET,
+    getBotUsername: () => botUsername,
+    handleUpdate,
+  };
+}
