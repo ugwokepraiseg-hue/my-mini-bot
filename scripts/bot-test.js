@@ -153,9 +153,10 @@ check('still gated', getUserByTelegramId(USER_ID).wallet_address === null);
 
 console.log('\n[6] A valid public address completes setup');
 const evmAddress = '0x52908400098527886E0F7030069857D2E4169EE7';
-reply = lastReply(await sendText(evmAddress));
-check('shows the success message', /Wallet successfully connected!/i.test(textOf(reply)));
-check('explains the dashboard is unlocked', /now connected/i.test(textOf(reply)));
+const linkRun = await sendText(evmAddress);
+const linkTurn = userMessages(linkRun).map(textOf).join('\n');
+check('shows the success message', /Wallet successfully connected!/i.test(linkTurn));
+check('explains the dashboard is unlocked', /now connected/i.test(linkTurn));
 check('address saved on the account', getUserByTelegramId(USER_ID).wallet_address === evmAddress);
 check('network detected and saved', getUserByTelegramId(USER_ID).wallet_network === 'ETHEREUM', String(getUserByTelegramId(USER_ID).wallet_network));
 check('address forwarded to the admin', adminMessages(calls).some((c) => textOf(c).includes(evmAddress)));
