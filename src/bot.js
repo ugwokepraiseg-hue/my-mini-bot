@@ -1136,7 +1136,10 @@ async function handleUpdate(update) {
     const created = getOrCreateUser(profileOf(from), {
       isAdmin: String(from.id) === ADMIN_CHAT,
     });
-    const user = getUserById(created.id);
+    // getOrCreateUser() returns { user, isNew, bonus }; reading .id on the wrapper
+    // yielded undefined and made every account-aware screen crash.
+    const user = created?.user ?? null;
+    if (!user) return;
 
     if (!text) {
       await send(chatId, 'I can only read text messages. Use the buttons below.', walletReady(user) ? MENU_ROWS : GATE_ROWS);
