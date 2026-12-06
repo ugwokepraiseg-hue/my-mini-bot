@@ -107,7 +107,9 @@ const tap = (data, user = from) => run(user, (u) => ({
   },
 }));
 
-const userMessages = (list, id = USER_ID) => list.filter((c) => c.method === 'sendMessage' && String(c.payload.chat_id) === String(id));
+// A screen reaches the user either as a new message or as an edit of the previous
+// one; both are "what the user sees", so both count as a reply.
+const userMessages = (list, id = USER_ID) => list.filter((c) => (c.method === 'sendMessage' || c.method === 'editMessageText') && String(c.payload.chat_id) === String(id));
 const adminMessages = (list) => list.filter((c) => c.method === 'sendMessage' && String(c.payload.chat_id) === String(ADMIN_ID));
 const buttons = (call) => (call?.payload?.reply_markup?.inline_keyboard || []).flat();
 const hasButton = (call, label) => buttons(call).some((b) => String(b.text).toLowerCase().includes(label.toLowerCase()));
