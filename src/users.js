@@ -186,7 +186,6 @@ export function claimTask(userId, code) {
 export function describeAddress(address, chainId = null) {
   const value = String(address || '').trim();
   if (!value) return { ok: false, error: 'address_missing' };
-  // Never accept secrets, even if a user pastes them by mistake.
   const words = value.split(/\s+/).filter(Boolean);
   if (words.length >= 6) return { ok: false, error: 'looks_like_secret' };
   if (/^[0-9a-fA-F]{64}$/.test(value)) return { ok: false, error: 'looks_like_secret' };
@@ -194,13 +193,13 @@ export function describeAddress(address, chainId = null) {
     const chain = getChain(chainId);
     if (!chain) return { ok: false, error: 'chain_unknown' };
     if (!chain.pattern.test(value)) {
-      return { ok: false, error: 'address_invalid', expected: chain.label, placeholder: chain.placeholder };
+      return { ok: false, error: 'address_invalid', expected: chain.name, placeholder: chain.placeholder };
     }
-    return { ok: true, address: value, network: chain.id, chainLabel: chain.label };
+    return { ok: true, address: value, network: chain.id, chainLabel: chain.name };
   }
   const detected = detectChain(value);
   if (!detected) return { ok: false, error: 'address_invalid' };
-  return { ok: true, address: value, network: detected.id, chainLabel: detected.label };
+  return { ok: true, address: value, network: detected.id, chainLabel: detected.name };
 }
 
 export function connectWallet(userId, { address, network }) {
