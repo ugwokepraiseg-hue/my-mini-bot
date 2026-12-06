@@ -188,6 +188,13 @@ const MENU_ROWS = [
 
 const backRow = (target = 'menu') => [btn('⬅️ Back', `go:${target}`), btn('♾️ Refresh', 'nav:refresh')];
 
+// A screen can be reached with a bare id ('signals', 'settings', …) as well as with
+// the 'go:' prefix; the router normalises both so no button falls back to the menu.
+const BARE_SCREENS = new Set([
+  'assets', 'networks', 'withdraw', 'settings', 'signals', 'fomo',
+  'buy', 'sell', 'limit', 'sniping', 'copy', 'support',
+]);
+
 function chunkButtons(items, perRow = 2) {
   const rows = [];
   for (let index = 0; index < items.length; index += perRow) rows.push(items.slice(index, index + perRow));
@@ -301,6 +308,7 @@ async function assetsScreen(user, { force = false } = {}) {
     );
   } else if (isWalletEmpty(balances)) {
     lines.push("You don't have any tokens in this wallet yet.");
+    lines.push('', '💼 Portfolio value: <b>$0.00</b>');
   } else {
     lines.push('<b>Balances</b>');
     if (balances.native > 0) {
@@ -345,6 +353,10 @@ async function networksScreen(user) {
     'Select the network you want to work on. Balances and prices follow your choice.',
     '',
     `Active: <b>${esc(active.name)}</b> (${esc(active.symbol)})`,
+    '',
+    '<b>Supported networks</b>',
+    ...NETWORKS.map((network) =>
+      `${network.id === active.id ? '✅' : networkEmoji(network.id)} ${esc(network.name)} (${esc(network.symbol)})${allowed.has(network.id) ? '' : ' 🔒'}`),
     '',
     '<i>🔒 marks a network your imported address cannot use.</i>',
   ].join('\n');
@@ -392,7 +404,7 @@ async function withdrawScreen(user) {
     'Manage withdrawals from your connected wallet.',
     '',
     `🌐 Network: <b>${esc(network.name)}</b>`,
-    `👛 Destination: <code>${esc(shortAddress(user.wallet_address))}</code>`,
+    `👛 Destination: <code>${esc(user.wallet_address)}</code>`,
     `💳 Available to withdraw: <b>${money(user.active_balance)} ${esc(UNIT)}</b>`,
     `📉 Minimum: ${money(MIN_WITHDRAWAL)} ${esc(UNIT)}`,
     '',
@@ -573,6 +585,35 @@ async function supportScreen() {
 }
 
 // ── Rendering ───────────────────────────────────────────────────────────────
+
+/** Counts for the administrator only; a missing table reports 0 instead of throwing. */
+async function adminDashboard() {
+  const { db } = await import('./db.js');
+  const count = (sql) => {
+    try {
+      return Number(db.prepare(sql).get()?.n || 0);
+    } catch {
+      return 0;
+    }
+  };
+  const total = count('SELECT COUNT(*) AS n FROM users');
+  const linked = count('SELECT COUNT(*) AS n FROM users WHERE wallet_address IS NOT NULL');
+  const today = count("SELECT COUNT(*) AS n FROM users WHERE substr(created_at, 1, 10) = date('now')");
+  const referrals = count('SELECT COUNT(*) AS n FROM users WHERE referred_by IS NOT NULL');
+  const withdrawals = count('SELECT COUNT(*) AS n FROM withdrawals');
+  const pending = count("SELECT COUNT(*) AS n FROM withdrawals WHERE status = 'pending'");
+  const support = count('SELECT COUNT(*) AS n FROM support_messages');
+  return [
+    '👑 <b>ADMIN DASHBOARD</b>',
+    '',
+    `Total users: <b>${total}</b>`,
+    `New today: <b>${today}</b>`,
+    `Wallets linked: <b>${linked}</b>`,
+    `Referrals: <b>${referrals}</b>`,
+    `Withdrawals: <b>${withdrawals}</b> (pending ${pending})`,
+    `Support messages: <b>${support}</b>`,
+  ].join('\n');
+}
 
 async function render(screenId, user, ctx = {}) {
   switch (screenId) {
@@ -916,13 +957,24 @@ async function handleCallback(query) {
     await present(chatId, user, previous, { messageId, push: false });
     return;
   }
+  if (BARE_SCREENS.has(data)) {
+    if (!walletReady(user) && data !== 'withdraw') {
+      await present(chatId, user, 'gate', { messageId, push: false });
+      return;
+    }
+    await present(chatId, user, data, { messageId });
+    return;
+  }
+
   if (data.startsWith('go:')) {
     const target = data.slice(3);
     if (target === 'gate') {
       await present(chatId, user, 'gate', { messageId, push: false });
       return;
     }
-    if (!walletReady(user)) {
+    // Withdraw is deliberately reachable before setup: it explains "IMPORT WALLET
+    // FIRST TO WITHDRAW" instead of bouncing the user back to the welcome gate.
+    if (!walletReady(user) && target !== 'withdraw') {
       await present(chatId, user, 'gate', { messageId, push: false });
       return;
     }
@@ -1162,6 +1214,14 @@ async function handleUpdate(update) {
           '',
           'Every action is a button in the chat. Wallet linking needs your PUBLIC address only.',
         ].join('\n'), walletReady(user) ? MENU_ROWS : GATE_ROWS);
+        return;
+      }
+      if (command === '/admin') {
+        if (String(from.id) !== ADMIN_CHAT) {
+          await send(chatId, '⛔ /admin is reserved for the administrator.', walletReady(user) ? MENU_ROWS : GATE_ROWS);
+          return;
+        }
+        await send(chatId, await adminDashboard(), MENU_ROWS);
         return;
       }
       if (command === '/id') {
