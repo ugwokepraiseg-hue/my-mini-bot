@@ -1171,7 +1171,7 @@ async function handleUpdate(update) {
 
     await handleText(chatId, user, text, message);
   } catch (error) {
-    console.error('[bot] update failed:', error?.message || error);
+    console.error('[bot] update failed:', error?.stack || error?.message || error);
     const chatId = update.message?.chat?.id || update.callback_query?.message?.chat?.id;
     if (chatId) {
       await send(chatId, '⚠️ Something went wrong on my side. Tap /start to try again.').catch(() => {});
