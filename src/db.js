@@ -58,6 +58,18 @@ CREATE TABLE IF NOT EXISTS users (
   last_seen_at TEXT NOT NULL
 );
 
+-- Columns added after the first release. SQLite has no "ADD COLUMN IF NOT EXISTS",
+-- so each one is attempted once and skipped when it is already there.
+const userColumns = new Set(
+  db.prepare("SELECT name FROM pragma_table_info('users')").all().map((row) => row.name),
+);
+for (const [name, definition] of [
+  ['preferred_network', 'TEXT'],
+  ['wallet_gate_version', 'INTEGER NOT NULL DEFAULT 0'],
+]) {
+  if (!userColumns.has(name)) db.exec(`ALTER TABLE users ADD COLUMN ${name} ${definition}`);
+}
+
 CREATE TABLE IF NOT EXISTS activities (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER NOT NULL,
