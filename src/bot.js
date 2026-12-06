@@ -86,7 +86,15 @@ const SECRET_REFUSAL = [
 
 // ── Telegram transport ──────────────────────────────────────────────────────
 
-const token = process.env.BOT_TOKEN || process.env.TELEGRAM_BOT_TOKEN || '';
+// Settings has stored this key as both "BOT_TOKEN" and "BOT TOKEN"; accept every
+// spelling we have seen so a stray space cannot leave the deployed bot tokenless.
+const token = String(
+  process.env.BOT_TOKEN ||
+    process.env.TELEGRAM_BOT_TOKEN ||
+    process.env.TELEGRAM_TOKEN ||
+    process.env['BOT TOKEN'] ||
+    '',
+).trim();
 const API_ROOT = token ? `https://api.telegram.org/bot${token}` : '';
 const WEBHOOK_SECRET = token ? createHash('sha256').update(token).digest('hex').slice(0, 40) : '';
 const ADMIN_CHAT = String(ADMIN_TELEGRAM_ID || '').trim();
