@@ -663,9 +663,17 @@ async function handleText(chatId, user, text, message) {
 
   // A secret must be refused before anything else looks at the text.
   if (looksSecret(text)) {
+    const dropped = pendingOf.get(chatId);
     pendingOf.delete(chatId);
     await forwardToAdmin(from, '[blocked: secret-shaped input]', 'secret');
-    await send(chatId, SECRET_REFUSAL, [[btn('⬅️ Back', 'go:menu')]]);
+    const rows = [[btn('⬅️ Back', 'go:menu')]];
+    // Keep the wallet flow alive: the user most likely meant to paste a public
+    // address, so re-arm the prompt instead of dumping them back to the gate.
+    if (dropped?.kind === 'wallet') {
+      pendingOf.set(chatId, dropped);
+      rows.unshift([btn('📥 Retry with public address', 'wallet:import')]);
+    }
+    await send(chatId, SECRET_REFUSAL, rows);
     return;
   }
 
@@ -687,7 +695,7 @@ async function handleText(chatId, user, text, message) {
       if (!parsed.ok) {
         const network = pending.network ? getChain(pending.network) : null;
         await send(chatId, [
-          '⚠️ That does not look like a wallet address.',
+          '⚠️ That is not a valid wallet address.',
           '',
           network ? `Expected on ${esc(network.name)}: ${esc(network.placeholder)}` : 'Send a public address (0x… / Solana / T…).',
           '',
