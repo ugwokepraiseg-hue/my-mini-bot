@@ -438,7 +438,7 @@ async function signalsScreen(user) {
     lines.push(`${arrow} <b>${esc(asset.symbol)}</b> $${money(quote.usd)}  ${esc(changeText)}`);
   }
   lines.push('', `<i>Source: ${esc(Object.values(quotes)[0]?.source || 'indicative')}. Signals are informational, not advice.</i>`);
-  return { text: lines.join('\n'), rows: [backRow('menu')[0], btn('♾️ Refresh', 'nav:refresh')].reduce((rows, item) => rows, [[backRow('menu')[0], btn('♾️ Refresh', 'nav:refresh')]]) };
+  return { text: lines.join('\n'), rows: [[btn('⬅️ Back', 'go:menu'), btn('♾️ Refresh', 'nav:refresh')]] };
 }
 
 async function fomoScreen(user) {
