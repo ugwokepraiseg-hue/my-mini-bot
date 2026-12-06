@@ -17,6 +17,10 @@ const CATALOGUE = [
   { symbol: 'DOGE', name: 'Dogecoin', cg: 'dogecoin', emoji: '🐕', indicative: 0.32 },
   { symbol: 'TRX', name: 'TRON', cg: 'tron', emoji: '🔺', indicative: 0.26 },
   { symbol: 'TON', name: 'Toncoin', cg: 'the-open-network', emoji: '💎', indicative: 5.4 },
+  { symbol: 'POL', name: 'Polygon', cg: 'polygon-ecosystem-token', emoji: '🟪', indicative: 0.45 },
+  { symbol: 'ARB', name: 'Arbitrum', cg: 'arbitrum', emoji: '🔹', indicative: 0.72 },
+  { symbol: 'AVAX', name: 'Avalanche', cg: 'avalanche-2', emoji: '🔺', indicative: 34 },
+  { symbol: 'OP', name: 'Optimism', cg: 'optimism', emoji: '🔴', indicative: 1.6 },
 ];
 
 const CACHE_MS = 60_000;
