@@ -1,0 +1,371 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#070a09" />
+<meta name="description" content="NEXUS AI — universal AI gaming assistant. Screen analysis, game intelligence and an AI coach in one app." />
+<title>NEXUS AI — Universal AI Gaming Assistant</title>
+<link rel="manifest" href="/manifest.webmanifest" />
+<link rel="icon" href="/icon-192.png" />
+<link rel="apple-touch-icon" href="/icon-192.png" />
+<link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+
+<!-- ------------------------------------------------------------- auth screen -->
+<div id="auth" class="auth">
+  <div class="auth-glow" aria-hidden="true"></div>
+  <div class="auth-card">
+    <div class="brand brand-lg">
+      <span class="mark" aria-hidden="true">N</span>
+      <span class="brand-text"><strong>NEXUS</strong><em>AI</em></span>
+    </div>
+    <p class="auth-tag">Universal AI Gaming Assistant</p>
+
+    <div class="seg" role="tablist" aria-label="Account">
+      <button class="seg-btn is-active" data-auth-tab="login" role="tab" aria-selected="true">Sign in</button>
+      <button class="seg-btn" data-auth-tab="register" role="tab" aria-selected="false">Create account</button>
+    </div>
+
+    <form id="auth-form" class="stack" autocomplete="on" novalidate>
+      <label class="field" id="name-field" hidden>
+        <span>Display name</span>
+        <input id="auth-name" name="name" type="text" placeholder="What should NEXUS call you?" maxlength="80" autocomplete="nickname" />
+      </label>
+      <label class="field">
+        <span>Email</span>
+        <input id="auth-email" name="email" type="email" placeholder="you@example.com" required autocomplete="email" />
+      </label>
+      <label class="field">
+        <span>Password</span>
+        <input id="auth-password" name="password" type="password" placeholder="At least 8 characters, letters and numbers" required autocomplete="current-password" />
+      </label>
+      <p id="auth-error" class="form-error" role="alert" hidden></p>
+      <button id="auth-submit" class="btn btn-primary btn-block" type="submit">Sign in</button>
+    </form>
+
+    <p class="auth-note">Your account keeps your analysis history and preferences private to you.</p>
+  </div>
+</div>
+
+<!-- -------------------------------------------------------------- application -->
+<div id="app" class="app" hidden>
+
+  <aside class="sidebar">
+    <div class="brand">
+      <span class="mark" aria-hidden="true">N</span>
+      <span class="brand-text"><strong>NEXUS</strong><em>AI</em></span>
+    </div>
+
+    <nav class="nav" aria-label="Main">
+      <button class="nav-btn is-active" data-view="dashboard"><span class="ico">◈</span>Dashboard</button>
+      <button class="nav-btn" data-view="games"><span class="ico">▦</span>Games</button>
+      <button class="nav-btn" data-view="live"><span class="ico">◎</span>Live Analysis</button>
+      <button class="nav-btn" data-view="chat"><span class="ico">✦</span>AI Chat</button>
+      <button class="nav-btn" data-view="history"><span class="ico">≡</span>History</button>
+      <button class="nav-btn" data-view="settings"><span class="ico">⚙</span>Settings</button>
+    </nav>
+
+    <div class="sidebar-foot">
+      <div class="engine-card">
+        <span class="dot" id="engine-dot"></span>
+        <div>
+          <strong id="engine-label">AI engine</strong>
+          <small id="engine-model">checking…</small>
+        </div>
+      </div>
+      <button class="user-chip" id="user-chip" data-view="settings">
+        <span class="avatar" id="user-avatar">N</span>
+        <span class="user-meta"><strong id="user-name">—</strong><small id="user-email">—</small></span>
+      </button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <button class="icon-btn only-mobile" id="menu-btn" aria-label="Menu">☰</button>
+      <div class="topbar-title">
+        <h1 id="view-title">Dashboard</h1>
+        <p id="view-sub">Your AI gaming command centre</p>
+      </div>
+      <button class="game-pill" id="game-pill" data-view="games">
+        <span id="game-pill-icon">🎮</span>
+        <span id="game-pill-name">Select game</span>
+      </button>
+    </header>
+
+    <div class="views">
+
+      <!-- ------------------------------------------------------- dashboard -->
+      <section class="view is-active" id="view-dashboard">
+        <div class="hero">
+          <div class="hero-copy">
+            <p class="eyebrow">NEXUS AI · ONLINE</p>
+            <h2>Welcome back, <span id="hero-name">player</span>.</h2>
+            <p class="hero-sub">Read the board, understand the risk, choose the next move — with an AI that explains its reasoning.</p>
+            <div class="hero-actions">
+              <button class="btn btn-primary" id="connect-game">Connect Game</button>
+              <button class="btn btn-ghost" data-view="live">Live Screen Analysis</button>
+            </div>
+            <div class="status-row">
+              <span class="status-chip" id="status-ai"><span class="dot"></span>AI engine</span>
+              <span class="status-chip" id="status-capture"><span class="dot"></span>Screen capture</span>
+              <span class="status-chip" id="status-android"><span class="dot"></span>Android overlay</span>
+            </div>
+          </div>
+          <div class="hero-visual" aria-hidden="true">
+            <div class="orb"></div>
+            <div class="scan-line"></div>
+            <div class="hero-badge">VISION</div>
+          </div>
+        </div>
+
+        <div class="metrics">
+          <article class="metric"><span class="metric-label">Analyses run</span><strong id="metric-analyses">0</strong></article>
+          <article class="metric"><span class="metric-label">Chat messages</span><strong id="metric-messages">0</strong></article>
+          <article class="metric"><span class="metric-label">Active game</span><strong id="metric-game">None</strong></article>
+          <article class="metric"><span class="metric-label">AI style</span><strong id="metric-style">Balanced</strong></article>
+        </div>
+
+        <div class="grid-2">
+          <section class="panel">
+            <div class="panel-head">
+              <h3>Game selection</h3>
+              <button class="link-btn" data-view="games">Browse all</button>
+            </div>
+            <div class="search-wrap">
+              <input id="dash-search" type="search" placeholder="Search games — aviator, mines, chess…" aria-label="Search games" />
+            </div>
+            <div class="chips" id="dash-categories"></div>
+            <div class="game-grid" id="dash-games"></div>
+          </section>
+
+          <div class="col">
+            <section class="panel">
+              <div class="panel-head">
+                <h3>Recent analysis</h3>
+                <button class="link-btn" data-view="history">History</button>
+              </div>
+              <div class="list" id="recent-list"><p class="empty">No analysis yet. Connect a game and run your first screen read.</p></div>
+            </section>
+
+            <section class="panel">
+              <div class="panel-head"><h3>Ask NEXUS</h3><button class="link-btn" data-view="chat">Open chat</button></div>
+              <div class="mini-chat" id="mini-chat"></div>
+              <form class="composer" id="mini-form">
+                <input id="mini-input" type="text" placeholder="What is happening in this game?" autocomplete="off" />
+                <button class="btn btn-primary btn-sm" type="submit">Ask</button>
+              </form>
+            </section>
+          </div>
+        </div>
+      </section>
+
+      <!-- ----------------------------------------------------------- games -->
+      <section class="view" id="view-games">
+        <div class="panel">
+          <div class="panel-head">
+            <h3>Supported games</h3>
+            <span class="muted" id="games-count"></span>
+          </div>
+          <div class="search-wrap">
+            <input id="games-search" type="search" placeholder="Search by name, category or tag" aria-label="Search games" />
+          </div>
+          <div class="chips" id="games-categories"></div>
+          <div class="game-grid game-grid-lg" id="games-grid"></div>
+        </div>
+      </section>
+
+      <!-- ------------------------------------------------------------ live -->
+      <section class="view" id="view-live">
+        <div class="live-layout">
+          <section class="panel capture-panel">
+            <div class="panel-head">
+              <h3>Live screen analysis</h3>
+              <span class="tag" id="live-game-tag">No game selected</span>
+            </div>
+            <div class="capture-actions">
+              <button class="btn btn-primary" id="start-share">Start screen share</button>
+              <label class="btn btn-ghost file-btn">
+                Upload screenshot
+                <input type="file" id="upload-input" accept="image/png,image/jpeg,image/webp" hidden />
+              </label>
+              <button class="btn btn-ghost" id="capture-frame" hidden>Capture frame</button>
+              <button class="btn btn-ghost" id="stop-share" hidden>Stop share</button>
+            </div>
+            <p class="hint" id="capture-hint">Screen sharing works in a desktop browser. On Android, the NEXUS app uses the system screen-capture permission instead.</p>
+
+            <div class="stage" id="stage">
+              <div class="stage-empty" id="stage-empty">
+                <span class="stage-icon">◎</span>
+                <p>No frame captured yet</p>
+                <small>Share a screen or upload a screenshot of your game.</small>
+              </div>
+              <video id="preview-video" playsinline muted hidden></video>
+              <canvas id="preview-canvas" hidden></canvas>
+              <div class="overlay" id="overlay" hidden></div>
+            </div>
+
+            <div class="grid-inline" id="grid-controls" hidden>
+              <label class="field field-sm"><span>Grid tiles</span><input id="grid-tiles" type="number" min="2" max="100" value="25" /></label>
+              <label class="field field-sm"><span>Mines</span><input id="grid-mines" type="number" min="1" max="24" value="3" /></label>
+              <label class="field field-sm"><span>Revealed safe</span><input id="grid-revealed" type="number" min="0" max="90" value="0" /></label>
+            </div>
+
+            <label class="field">
+              <span>Note for the AI (optional)</span>
+              <input id="analysis-note" type="text" placeholder="e.g. two safe tiles revealed, next pick" maxlength="300" />
+            </label>
+
+            <button class="btn btn-primary btn-block" id="analyze-btn">Analyse screen</button>
+            <p class="hint">NEXUS describes what is visible and explains the risk. It never claims to predict a random outcome.</p>
+          </section>
+
+          <section class="panel result-panel">
+            <div class="panel-head">
+              <h3>AI analysis</h3>
+              <label class="switch"><input type="checkbox" id="highlight-toggle" checked /><span>Highlight</span></label>
+            </div>
+            <div id="analysis-output" class="analysis-output">
+              <p class="empty">Your analysis will appear here with observations, options, risks and suggested controls.</p>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <!-- ------------------------------------------------------------ chat -->
+      <section class="view" id="view-chat">
+        <section class="panel chat-panel">
+          <div class="panel-head">
+            <h3>AI chat</h3>
+            <div class="row">
+              <span class="tag" id="chat-game-tag">No game selected</span>
+              <button class="link-btn" id="clear-chat">Clear</button>
+            </div>
+          </div>
+          <div class="chat-log" id="chat-log"></div>
+          <form class="composer" id="chat-form">
+            <input id="chat-input" type="text" placeholder="Ask about the game, your options or the risk…" autocomplete="off" />
+            <button class="btn btn-primary" type="submit">Send</button>
+          </form>
+          <div class="quick-asks">
+            <button class="quick" data-ask="What is happening in this game?">What is happening?</button>
+            <button class="quick" data-ask="Explain my available options.">Explain my options</button>
+            <button class="quick" data-ask="What are the possible risks right now?">Risks</button>
+            <button class="quick" data-ask="Explain this game's rules.">Rules</button>
+          </div>
+        </section>
+      </section>
+
+      <!-- --------------------------------------------------------- history -->
+      <section class="view" id="view-history">
+        <section class="panel">
+          <div class="panel-head"><h3>Analysis history</h3><span class="muted" id="history-count"></span></div>
+          <div class="list" id="history-list"><p class="empty">Nothing here yet.</p></div>
+        </section>
+      </section>
+
+      <!-- -------------------------------------------------------- settings -->
+      <section class="view" id="view-settings">
+        <div class="grid-2">
+          <section class="panel">
+            <div class="panel-head"><h3>Account profile</h3></div>
+            <label class="field"><span>Display name</span><input id="set-name" type="text" maxlength="80" /></label>
+            <label class="field"><span>Email</span><input id="set-email" type="email" disabled /></label>
+            <button class="btn btn-primary" id="save-profile">Save profile</button>
+          </section>
+
+          <section class="panel">
+            <div class="panel-head"><h3>AI preferences</h3></div>
+            <label class="field"><span>Response style</span>
+              <select id="set-style">
+                <option value="concise">Concise — short answers</option>
+                <option value="balanced">Balanced</option>
+                <option value="detailed">Detailed — full reasoning</option>
+              </select>
+            </label>
+            <label class="field"><span>Risk framing</span>
+              <select id="set-risk">
+                <option value="cautious">Cautious — protect balance first</option>
+                <option value="moderate">Moderate</option>
+                <option value="aggressive">Aggressive — high risk accepted</option>
+              </select>
+            </label>
+            <button class="btn btn-primary" id="save-ai">Save preferences</button>
+          </section>
+
+          <section class="panel">
+            <div class="panel-head"><h3>Permissions &amp; privacy</h3></div>
+            <label class="row-between"><span>Allow screen capture</span><input type="checkbox" id="set-capture" /></label>
+            <label class="row-between"><span>Floating assistant</span><input type="checkbox" id="set-floating" /></label>
+            <label class="row-between"><span>Overlay consent</span><input type="checkbox" id="set-overlay" /></label>
+            <label class="row-between"><span>Store screenshots with history</span><input type="checkbox" id="set-store" /></label>
+            <button class="btn btn-primary" id="save-privacy">Save permissions</button>
+            <p class="hint">Screenshots are only stored when you enable it. Android needs the system screen-capture prompt and the “display over other apps” permission for the floating assistant.</p>
+          </section>
+
+          <section class="panel">
+            <div class="panel-head"><h3>Supported games</h3><span class="muted" id="settings-games-count"></span></div>
+            <div class="chips" id="settings-categories"></div>
+            <div class="row gap">
+              <button class="btn btn-ghost" data-view="games">Open game library</button>
+              <button class="btn btn-ghost" id="android-help">Android app</button>
+            </div>
+            <hr class="rule" />
+            <div class="panel-head"><h3>Help &amp; support</h3></div>
+            <p class="muted small">NEXUS AI reads your game screen to explain the state and the risk. It cannot see hidden information, does not guarantee outcomes and never places bets for you.</p>
+            <button class="btn btn-ghost" id="sign-out">Sign out</button>
+          </section>
+        </div>
+      </section>
+
+    </div>
+  </main>
+
+  <nav class="tabbar" aria-label="Sections">
+    <button class="tab is-active" data-view="dashboard"><span>◈</span>Home</button>
+    <button class="tab" data-view="games"><span>▦</span>Games</button>
+    <button class="tab" data-view="live"><span>◎</span>Live</button>
+    <button class="tab" data-view="chat"><span>✦</span>Chat</button>
+    <button class="tab" data-view="settings"><span>⚙</span>More</button>
+  </nav>
+</div>
+
+<!-- --------------------------------------------------------------- modals -->
+<div class="modal" id="game-modal" hidden>
+  <div class="modal-card">
+    <div class="panel-head"><h3>Connect a game</h3><button class="icon-btn" data-close-modal aria-label="Close">✕</button></div>
+    <p class="muted small">Pick the game NEXUS should read. This shapes the analysis and the risks it explains.</p>
+    <div class="search-wrap"><input id="modal-search" type="search" placeholder="Search games" /></div>
+    <div class="chips" id="modal-categories"></div>
+    <div class="game-grid" id="modal-games"></div>
+  </div>
+</div>
+
+<div class="modal" id="detail-modal" hidden>
+  <div class="modal-card modal-wide">
+    <div class="panel-head"><h3 id="detail-title">Analysis</h3><button class="icon-btn" data-close-modal aria-label="Close">✕</button></div>
+    <div id="detail-body" class="analysis-output"></div>
+  </div>
+</div>
+
+<div class="modal" id="android-modal" hidden>
+  <div class="modal-card">
+    <div class="panel-head"><h3>NEXUS AI for Android</h3><button class="icon-btn" data-close-modal aria-label="Close">✕</button></div>
+    <p>The Android build is the full app: its own launcher icon, native screen capture and a floating assistant that stays on top while you play.</p>
+    <ul class="ticks">
+      <li>Install the APK, then open NEXUS AI like any normal app.</li>
+      <li>Grant the screen-capture prompt when you start Live Analysis.</li>
+      <li>Allow “display over other apps” to use the floating assistant.</li>
+    </ul>
+    <p class="muted small">The APK is produced by the repository's Android build. Until it is installed, this web app is fully usable and can be added to your home screen with its own icon.</p>
+    <button class="btn btn-primary btn-block" data-close-modal>Got it</button>
+  </div>
+</div>
+
+<div class="toast" id="toast" hidden></div>
+
+<script src="/app.js" type="module"></script>
+</body>
+</html>
