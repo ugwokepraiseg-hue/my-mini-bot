@@ -3,7 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { db, getSettings, nowIso } from './src/db.js';
+import {
+  getSettings, updateSettings, insertUser, findUserById, findUserByEmail,
+  updateUserName, insertAnalysis, countAnalyses, listAnalyses, findAnalysis,
+  insertMessage, countMessages, listMessages, clearMessages,
+} from './src/db.js';
 import { aiStatus } from './src/ai.js';
 import { analyzeScreen, chatReply } from './src/analysis.js';
 import { CATEGORIES, listGames, getGame } from './src/games.js';
@@ -122,12 +126,13 @@ function noteAttempt(ip) {
 function createUser({ email, name, password }) {
   const clean = normaliseEmail(email);
   const { salt, hash } = hashPassword(password);
-  const info = db
-    .prepare('INSERT INTO users (email, name, password_hash, salt, created_at) VALUES (?, ?, ?, ?, ?)')
-    .run(clean, String(name || '').trim().slice(0, 80), hash, salt, nowIso());
-  const userId = Number(info.lastInsertRowid);
-  getSettings(userId);
-  return db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+  const created = insertUser({
+    email: clean,
+    name: String(name || '').trim().slice(0, 80),
+    passwordHash: hash,
+    salt,
+  });
+  return findUserById(created.id);
 }
 
 function settingsPayload(row) {
@@ -185,7 +190,7 @@ async function handleApi(req, res, url) {
     const problem = passwordProblem(body.password);
     if (problem) return fail(res, 400, 'weak_password', problem);
 
-    const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(normaliseEmail(body.email));
+    const existing = findUserByEmail(normaliseEmail(body.email));
     if (existing) return fail(res, 409, 'email_taken', 'That email is already registered.');
 
     const user = createUser(body);
@@ -200,7 +205,7 @@ async function handleApi(req, res, url) {
     if (tooManyAttempts(ip)) return fail(res, 429, 'rate_limited', 'Too many attempts. Try again in a few minutes.');
 
     const body = await readJson(req);
-    const user = db.prepare('SELECT * FROM users WHERE email = ?').get(normaliseEmail(body.email));
+    const user = findUserByEmail(normaliseEmail(body.email));
     const ok = user && verifyPassword(body.password, user.salt, user.password_hash);
     if (!ok) {
       noteAttempt(ip);
@@ -221,8 +226,8 @@ async function handleApi(req, res, url) {
   if (route === 'GET /api/me') {
     const user = requireUser(req, res);
     if (!user) return;
-    const analyses = db.prepare('SELECT COUNT(*) AS n FROM analyses WHERE user_id = ?').get(user.id).n;
-    const messages = db.prepare('SELECT COUNT(*) AS n FROM messages WHERE user_id = ?').get(user.id).n;
+    const analyses = countAnalyses(user.id);
+    const messages = countMessages(user.id);
     return sendJson(res, 200, {
       user: publicUser(user),
       settings: settingsPayload(getSettings(user.id)),
@@ -242,26 +247,20 @@ async function handleApi(req, res, url) {
     const riskLevel = risks.includes(body.riskLevel) ? body.riskLevel : current.risk_level;
     const flag = (value, fallback) => (typeof value === 'boolean' ? (value ? 1 : 0) : fallback);
 
-    db.prepare(`
-      UPDATE settings SET ai_style = ?, risk_level = ?, store_screenshots = ?, floating_assistant = ?,
-        overlay_consent = ?, capture_consent = ?, updated_at = ?
-      WHERE user_id = ?
-    `).run(
-      aiStyle,
-      riskLevel,
-      flag(body.storeScreenshots, current.store_screenshots),
-      flag(body.floatingAssistant, current.floating_assistant),
-      flag(body.overlayConsent, current.overlay_consent),
-      flag(body.captureConsent, current.capture_consent),
-      nowIso(),
-      user.id,
-    );
+    updateSettings(user.id, {
+      ai_style: aiStyle,
+      risk_level: riskLevel,
+      store_screenshots: flag(body.storeScreenshots, current.store_screenshots),
+      floating_assistant: flag(body.floatingAssistant, current.floating_assistant),
+      overlay_consent: flag(body.overlayConsent, current.overlay_consent),
+      capture_consent: flag(body.captureConsent, current.capture_consent),
+    });
 
     if (typeof body.name === 'string' && body.name.trim()) {
-      db.prepare('UPDATE users SET name = ? WHERE id = ?').run(body.name.trim().slice(0, 80), user.id);
+      updateUserName(user.id, body.name.trim().slice(0, 80));
     }
 
-    const fresh = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
+    const fresh = findUserById(user.id);
     return sendJson(res, 200, { user: publicUser(fresh), settings: settingsPayload(getSettings(user.id)) });
   }
 
@@ -311,22 +310,18 @@ async function handleApi(req, res, url) {
       ? { ...analysis, image }
       : analysis;
 
-    const info = db.prepare(`
-      INSERT INTO analyses (user_id, game_id, game_name, mode, source, summary, payload, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      user.id,
-      game.id,
-      game.name,
-      analysis.parsed ? 'structured' : 'text',
-      analysis.source,
-      analysis.summary.slice(0, 2000),
-      JSON.stringify(stored),
-      nowIso(),
-    );
+    const record = insertAnalysis({
+      userId: user.id,
+      gameId: game.id,
+      gameName: game.name,
+      mode: analysis.parsed ? 'structured' : 'text',
+      source: analysis.source,
+      summary: analysis.summary.slice(0, 2000),
+      payload: stored,
+    });
 
     return sendJson(res, 200, {
-      id: Number(info.lastInsertRowid),
+      id: record.id,
       game: { id: game.id, name: game.name, icon: game.icon, categoryLabel: game.categoryLabel },
       analysis,
     });
@@ -336,10 +331,7 @@ async function handleApi(req, res, url) {
     const user = requireUser(req, res);
     if (!user) return;
     const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit')) || 20));
-    const rows = db.prepare(`
-      SELECT id, game_id, game_name, mode, source, summary, created_at
-      FROM analyses WHERE user_id = ? ORDER BY id DESC LIMIT ?
-    `).all(user.id, limit);
+    const rows = listAnalyses(user.id, limit);
     return sendJson(res, 200, {
       analyses: rows.map((row) => ({
         id: row.id,
@@ -357,7 +349,7 @@ async function handleApi(req, res, url) {
     const user = requireUser(req, res);
     if (!user) return;
     const id = Number(url.pathname.split('/').pop());
-    const row = db.prepare('SELECT * FROM analyses WHERE id = ? AND user_id = ?').get(id, user.id);
+    const row = findAnalysis(user.id, id);
     if (!row) return fail(res, 404, 'not_found', 'That analysis is not available.');
     let payload = {};
     try {
@@ -378,10 +370,7 @@ async function handleApi(req, res, url) {
   if (route === 'GET /api/chat') {
     const user = requireUser(req, res);
     if (!user) return;
-    const rows = db.prepare(`
-      SELECT id, role, content, game_id, created_at FROM messages
-      WHERE user_id = ? ORDER BY id ASC LIMIT 100
-    `).all(user.id);
+    const rows = listMessages(user.id, { limit: 100, order: 'asc' });
     return sendJson(res, 200, {
       messages: rows.map((row) => ({
         id: row.id, role: row.role, content: row.content, gameId: row.game_id, createdAt: row.created_at,
@@ -397,10 +386,9 @@ async function handleApi(req, res, url) {
     if (!message) return fail(res, 400, 'empty_message', 'Type a question for NEXUS AI.');
     const game = getGame(body.gameId) || getGame('generic');
 
-    const history = db.prepare('SELECT role, content FROM messages WHERE user_id = ? ORDER BY id DESC LIMIT 10').all(user.id).reverse();
+    const history = listMessages(user.id, { limit: 10, order: 'desc' }).reverse();
 
-    db.prepare('INSERT INTO messages (user_id, role, content, game_id, created_at) VALUES (?, ?, ?, ?, ?)')
-      .run(user.id, 'user', message, game.id, nowIso());
+    insertMessage({ userId: user.id, role: 'user', content: message, gameId: game.id });
 
     let reply;
     try {
@@ -417,8 +405,7 @@ async function handleApi(req, res, url) {
       throw error;
     }
 
-    db.prepare('INSERT INTO messages (user_id, role, content, game_id, created_at) VALUES (?, ?, ?, ?, ?)')
-      .run(user.id, 'assistant', reply.content, game.id, nowIso());
+    insertMessage({ userId: user.id, role: 'assistant', content: reply.content, gameId: game.id });
 
     return sendJson(res, 200, { reply: reply.content, model: reply.model });
   }
@@ -426,7 +413,7 @@ async function handleApi(req, res, url) {
   if (route === 'DELETE /api/chat') {
     const user = requireUser(req, res);
     if (!user) return;
-    db.prepare('DELETE FROM messages WHERE user_id = ?').run(user.id);
+    clearMessages(user.id);
     return sendJson(res, 200, { ok: true });
   }
 
