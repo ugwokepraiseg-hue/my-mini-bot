@@ -1,16 +1,14 @@
 {
-  "name": "voxtrading",
-  "version": "2.0.0",
+  "name": "nexus-ai",
+  "version": "1.0.0",
   "private": true,
-  "description": "VoxTrading — a chat-only Telegram bot (no Mini App)",
   "type": "module",
-  "main": "server.js",
+  "description": "NEXUS AI — universal AI gaming assistant (dashboard, live screen analysis, AI chat)",
   "engines": {
     "node": ">=22.5.0"
   },
   "scripts": {
     "start": "node server.js",
-    "dev": "node server.js",
-    "test": "node scripts/run-tests.js"
+    "test": "node scripts/test.js"
   }
 }
