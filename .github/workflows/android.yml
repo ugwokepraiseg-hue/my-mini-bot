@@ -39,8 +39,23 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Prepare Android SDK
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          mkdir -p "$SDK"
+          SDKM="$(ls "$SDK"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -n 1 || true)"
+          if [ -z "$SDKM" ]; then
+            curl -fsSLo /tmp/cmdtools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+            unzip -q /tmp/cmdtools.zip -d "$SDK/cmdline-tools"
+            mv "$SDK/cmdline-tools/cmdline-tools" "$SDK/cmdline-tools/latest"
+            SDKM="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          yes | "$SDKM" --licenses >/dev/null || true
+          "$SDKM" "platforms;android-34" "build-tools;34.0.0" "platform-tools" >/dev/null
+          echo "Android SDK ready at $SDK"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v3
@@ -52,6 +67,7 @@ jobs:
         run: |
           URL="${{ inputs.app_url }}"
           if [ -z "$URL" ]; then URL="${{ vars.NEXUS_APP_URL }}"; fi
+          if [ -z "$URL" ]; then URL="https://to8bdtjvqf.dev.onappjet.com"; fi
           echo "value=$URL" >> "$GITHUB_OUTPUT"
           echo "Building against: ${URL:-<unset>}"
 
