@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
-  getSettings, updateSettings, insertUser, findUserById, findUserByEmail,
+  getSettings, updateSettings, nowIso, insertUser, findUserById, findUserByEmail,
   updateUserName, insertAnalysis, countAnalyses, listAnalyses, findAnalysis,
   insertMessage, countMessages, listMessages, clearMessages,
 } from './src/db.js';
