@@ -139,7 +139,7 @@ const noAi = await call('POST', '/api/analyze', {
   body: { gameId: 'aviator', note: 'multiplier is climbing at 2.4x' },
 });
 check('missing AI key fails loudly instead of inventing advice', noAi.status === 503 && noAi.json?.error?.code === 'ai_not_configured');
-check('failure explains how to connect the engine', typeof noAi.json?.hint === 'string');
+check('failure explains how to connect the engine', typeof noAi.json?.error?.hint === 'string' && noAi.json.error.hint.includes('AI_API_KEY'));
 
 const noAiChat = await call('POST', '/api/chat', { cookie, body: { message: 'what is happening?' } });
 check('chat also refuses to fake an answer', noAiChat.status === 503 && noAiChat.json?.error?.code === 'ai_not_configured');
