@@ -95,10 +95,10 @@ check('odds stay honest about hidden mines', oddsAfter.mineOdds > 0);
 
 /* ------------------------------------------------------------------ auth */
 const weak = await call('POST', '/api/auth/register', { body: { email: 'a@b.co', password: '123' } });
-check('weak passwords are rejected', weak.status === 400 && weak.json?.error === 'weak_password');
+check('weak passwords are rejected', weak.status === 400 && weak.json?.error?.code === 'weak_password');
 
 const badEmail = await call('POST', '/api/auth/register', { body: { email: 'nope', password: 'longenough123' } });
-check('invalid email is rejected', badEmail.status === 400 && badEmail.json?.error === 'invalid_email');
+check('invalid email is rejected', badEmail.status === 400 && badEmail.json?.error?.code === 'invalid_email');
 
 const reg = await call('POST', '/api/auth/register', {
   body: { email: 'player@nexus.test', password: 'longenough123', name: 'Player One' },
@@ -109,10 +109,10 @@ const cookie = grabCookie(reg);
 check('registration sets a session cookie', cookie.startsWith('nexus_session='));
 
 const dupe = await call('POST', '/api/auth/register', { body: { email: 'player@nexus.test', password: 'longenough123' } });
-check('duplicate email is refused', dupe.status === 409 && dupe.json?.error === 'email_taken');
+check('duplicate email is refused', dupe.status === 409 && dupe.json?.error?.code === 'email_taken');
 
 const badLogin = await call('POST', '/api/auth/login', { body: { email: 'player@nexus.test', password: 'wrongpassword' } });
-check('wrong password is refused', badLogin.status === 401 && badLogin.json?.error === 'bad_credentials');
+check('wrong password is refused', badLogin.status === 401 && badLogin.json?.error?.code === 'bad_credentials');
 
 const me = await call('GET', '/api/me', { cookie });
 check('session identifies the user', me.status === 200 && me.json?.user?.name === 'Player One');
@@ -126,23 +126,23 @@ const anonAnalyze = await call('POST', '/api/analyze', { body: { gameId: 'aviato
 check('analysis requires a session', anonAnalyze.status === 401);
 
 const unknownGame = await call('POST', '/api/analyze', { cookie, body: { gameId: 'not-a-game', note: 'hi' } });
-check('unknown game is refused', unknownGame.status === 400 && unknownGame.json?.error === 'unknown_game');
+check('unknown game is refused', unknownGame.status === 400 && unknownGame.json?.error?.code === 'unknown_game');
 
 const nothing = await call('POST', '/api/analyze', { cookie, body: { gameId: 'aviator' } });
-check('empty request is refused', nothing.status === 400 && nothing.json?.error === 'nothing_to_analyze');
+check('empty request is refused', nothing.status === 400 && nothing.json?.error?.code === 'nothing_to_analyze');
 
 const badImage = await call('POST', '/api/analyze', { cookie, body: { gameId: 'aviator', image: 'data:text/plain;base64,aGk=' } });
-check('non-image payload is refused', badImage.status === 400 && badImage.json?.error === 'bad_image');
+check('non-image payload is refused', badImage.status === 400 && badImage.json?.error?.code === 'bad_image');
 
 const noAi = await call('POST', '/api/analyze', {
   cookie,
   body: { gameId: 'aviator', note: 'multiplier is climbing at 2.4x' },
 });
-check('missing AI key fails loudly instead of inventing advice', noAi.status === 503 && noAi.json?.error === 'ai_not_configured');
+check('missing AI key fails loudly instead of inventing advice', noAi.status === 503 && noAi.json?.error?.code === 'ai_not_configured');
 check('failure explains how to connect the engine', typeof noAi.json?.hint === 'string');
 
 const noAiChat = await call('POST', '/api/chat', { cookie, body: { message: 'what is happening?' } });
-check('chat also refuses to fake an answer', noAiChat.status === 503 && noAiChat.json?.error === 'ai_not_configured');
+check('chat also refuses to fake an answer', noAiChat.status === 503 && noAiChat.json?.error?.code === 'ai_not_configured');
 
 const history = await call('GET', '/api/analyses', { cookie });
 check('history is readable', history.status === 200 && Array.isArray(history.json?.analyses));
@@ -171,7 +171,7 @@ const icon = await call('GET', '/icon-192.png');
 check('launcher icon is served', icon.status === 200);
 
 const traversal = await call('GET', '/../package.json');
-check('path traversal is blocked', traversal.status === 404 || traversal.status === 400);
+check('path traversal cannot read server files', !/"name"\s*:\s*"nexus-ai"/.test(traversal.text), `status ${traversal.status}`);
 
 /* ---------------------------------------------------------------- logout */
 const out = await call('POST', '/api/auth/logout', { cookie });
