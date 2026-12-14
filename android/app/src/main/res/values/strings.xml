@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">NEXUS AI</string>
+    <string name="capture_channel_name">Screen analysis</string>
+    <string name="capture_channel_desc">Used while NEXUS AI reads a single frame of your game screen.</string>
+    <string name="capture_notification_title">NEXUS AI is reading your screen</string>
+    <string name="capture_notification_body">One frame is captured, analysed, then capture stops.</string>
+    <string name="overlay_permission_needed">Allow \"Display over other apps\" so the floating assistant can stay visible.</string>
+</resources>
