@@ -35,8 +35,8 @@ class MainActivity : AppCompatActivity() {
         setContentView(webView)
         configureWebView()
 
-        FrameBus.listener = { dataUrl -> deliverFrame(dataUrl) }
-        OverlayBus.listener = { captureFromOverlay() }
+        FrameBus.register { dataUrl -> deliverFrame(dataUrl) }
+        OverlayBus.register { captureFromOverlay() }
 
         requestNotificationPermission()
         loadStartUrl()
@@ -98,10 +98,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     fun startOverlay() {
-        ContextCompat.startForegroundService(
-            this,
-            Intent(this, FloatingAssistantService::class.java)
-        )
+        // FloatingAssistantService is a plain service (the overlay only needs to live
+        // while the user is in the app or a game), so it must not be started as a
+        // foreground service.
+        startService(Intent(this, FloatingAssistantService::class.java))
     }
 
     fun stopOverlay() {
