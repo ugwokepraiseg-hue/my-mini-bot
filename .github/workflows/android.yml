@@ -1,0 +1,84 @@
+name: Build NEXUS AI APK
+
+# Produces an installable Android APK for NEXUS AI.
+# Run it manually (Actions -> Build NEXUS AI APK -> Run workflow) and paste your
+# backend address in `app_url`; or save a repository variable named
+# NEXUS_APP_URL once and every build picks it up automatically.
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_url:
+        description: "Backend URL the app opens, e.g. https://your-app.appjet.dev"
+        required: false
+        default: ""
+  push:
+    branches: [appjet, main]
+    paths:
+      - "android/**"
+      - ".github/workflows/android.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nexus-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-apk:
+    name: Assemble debug APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: "8.7"
+
+      - name: Resolve backend URL
+        id: backend
+        run: |
+          URL="${{ inputs.app_url }}"
+          if [ -z "$URL" ]; then URL="${{ vars.NEXUS_APP_URL }}"; fi
+          echo "value=$URL" >> "$GITHUB_OUTPUT"
+          echo "Building against: ${URL:-<unset>}"
+
+      - name: Build APK
+        working-directory: android
+        run: gradle :app:assembleDebug -PnexusAppUrl="${{ steps.backend.outputs.value }}" --no-daemon --stacktrace
+
+      - name: Collect APK
+        run: |
+          mkdir -p out
+          cp android/app/build/outputs/apk/debug/app-debug.apk out/nexus-ai.apk
+          ls -lh out/nexus-ai.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexus-ai-apk
+          path: out/nexus-ai.apk
+          if-no-files-found: error
+
+      - name: Publish downloadable release
+        if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/appjet'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="apk-${GITHUB_RUN_NUMBER}"
+          gh release create "$TAG" out/nexus-ai.apk \
+            --title "NEXUS AI APK $TAG" \
+            --notes "Installable Android build. Download nexus-ai.apk and open it on your phone to install." \
+            --latest || gh release upload "$TAG" out/nexus-ai.apk --clobber
