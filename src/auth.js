@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { db, nowIso } from './db.js';
+import { insertSession, deleteSessionRow, findSessionUser } from './db.js';
 
 const SESSION_DAYS = 30;
 const SCRYPT_KEYLEN = 64;
@@ -41,29 +41,25 @@ function tokenHash(token) {
 export function createSession(userId) {
   const token = crypto.randomBytes(32).toString('base64url');
   const expiresAt = new Date(Date.now() + SESSION_DAYS * 86400000).toISOString();
-  db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
-    .run(tokenHash(token), userId, expiresAt, nowIso());
+  insertSession({ tokenHash: tokenHash(token), userId, expiresAt });
   return { token, expiresAt };
 }
 
 export function destroySession(token) {
   if (!token) return;
-  db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash(token));
+  deleteSessionRow(tokenHash(token));
 }
 
 export function userFromToken(token) {
   if (!token) return null;
-  const row = db.prepare(`
-    SELECT u.id, u.email, u.name, u.created_at, s.expires_at
-    FROM sessions s JOIN users u ON u.id = s.user_id
-    WHERE s.token_hash = ?
-  `).get(tokenHash(token));
-  if (!row) return null;
-  if (Date.parse(row.expires_at) < Date.now()) {
+  const found = findSessionUser(tokenHash(token));
+  if (!found) return null;
+  if (Date.parse(found.expiresAt) < Date.now()) {
     destroySession(token);
     return null;
   }
-  return { id: row.id, email: row.email, name: row.name, created_at: row.created_at };
+  const { user } = found;
+  return { id: user.id, email: user.email, name: user.name, created_at: user.created_at };
 }
 
 export function parseCookies(header) {
